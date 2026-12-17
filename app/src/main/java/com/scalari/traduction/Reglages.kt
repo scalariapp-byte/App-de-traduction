@@ -8,6 +8,9 @@ object Reglages {
     private const val CLE_CONVERSATIONS = "conversations"
     private const val CLE_TOUTES = "toutes"
     private const val CLE_ACTIF = "actif"
+    private const val CLE_SELECTION = "selection"
+    private const val CLE_ECRIRE = "ecrire"
+    private const val PREFIXE_LANGUE = "langue_"
 
     private fun prefs(c: Context) = c.getSharedPreferences(FICHIER, Context.MODE_PRIVATE)
 
@@ -29,4 +32,19 @@ object Reglages {
 
     fun actif(c: Context) = prefs(c).getBoolean(CLE_ACTIF, true)
     fun setActif(c: Context, v: Boolean) = prefs(c).edit().putBoolean(CLE_ACTIF, v).apply()
+
+    /** Mode « choisir une conversation directement dans Snapchat ». */
+    fun selection(c: Context) = prefs(c).getBoolean(CLE_SELECTION, false)
+    fun setSelection(c: Context, v: Boolean) = prefs(c).edit().putBoolean(CLE_SELECTION, v).apply()
+
+    /** Bouton « traduire mon message » quand on écrit. */
+    fun ecrire(c: Context) = prefs(c).getBoolean(CLE_ECRIRE, true)
+    fun setEcrire(c: Context, v: Boolean) = prefs(c).edit().putBoolean(CLE_ECRIRE, v).apply()
+
+    /** Dernière langue parlée par la personne, pour traduire mes réponses dans sa langue. */
+    fun langue(c: Context, conversation: String): String? =
+        prefs(c).getString(PREFIXE_LANGUE + conversation.lowercase(), null)
+
+    fun setLangue(c: Context, conversation: String, code: String) =
+        prefs(c).edit().putString(PREFIXE_LANGUE + conversation.lowercase(), code).apply()
 }

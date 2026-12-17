@@ -1,11 +1,16 @@
 package com.scalari.traduction
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -15,8 +20,12 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentificationOptions
@@ -25,10 +34,12 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import java.util.Locale
 
 /**
- * Lit l'écran de Snapchat, repère les messages qui ne sont pas en français
- * et affiche leur traduction exactement par-dessus, sans rien toucher dans Snapchat.
+ * Lit l'écran de Snapchat (et uniquement Snapchat), repère les messages qui ne sont pas
+ * en français et affiche leur traduction exactement par-dessus.
+ * Propose aussi de traduire le message qu'on est en train d'écrire.
  */
 class TraductionService : AccessibilityService() {
 
@@ -40,7 +51,10 @@ class TraductionService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var windowManager: WindowManager
-    private var calque: FrameLayout? = null
+
+    private var calque: FrameLayout? = null          // traductions par-dessus les messages
+    private var pastille: LinearLayout? = null       // « Ajouter cette conversation »
+    private var boutonEcrire: LinearLayout? = null   // « Traduire mon message »
 
     private lateinit var identifieur: LanguageIdentifier
     private val traducteurs = HashMap<String, Translator>()
@@ -53,23 +67,36 @@ class TraductionService : AccessibilityService() {
     private data class Bloc(val texte: String, val zone: Rect)
     private var derniersBlocs: List<Bloc> = emptyList()
 
+    private var nomDetecte: String? = null
+    private var conversationCourante: String? = null
+    private var champ: AccessibilityNodeInfo? = null
+    private var traductionEcritureEnCours = false
+
     private val analyse = Runnable { analyserEcran() }
 
     /**
      * Android n'envoie au service QUE les évènements de Snapchat (voir accessibility_config.xml) :
      * le service ne lit jamais les autres applis (banque, messages, mots de passe...).
      * Comme on ne reçoit rien quand on quitte Snapchat, on vérifie régulièrement,
-     * tant qu'une traduction est affichée, que Snapchat est toujours au premier plan.
+     * tant que quelque chose est affiché, que Snapchat est toujours au premier plan.
      */
     private val surveillance = object : Runnable {
         override fun run() {
-            if (calque?.visibility != View.VISIBLE) return
+            if (!quelqueChoseAffiche()) return
             if (rootInActiveWindow?.packageName?.toString() != SNAPCHAT) {
-                viderCalque()
+                toutCacher()
                 return
             }
             handler.postDelayed(this, 500)
         }
+    }
+
+    private fun quelqueChoseAffiche() =
+        calque?.visibility == View.VISIBLE || pastille != null || boutonEcrire != null
+
+    private fun lancerSurveillance() {
+        handler.removeCallbacks(surveillance)
+        handler.postDelayed(surveillance, 500)
     }
 
     override fun onServiceConnected() {
@@ -85,10 +112,9 @@ class TraductionService : AccessibilityService() {
         val paquet = event.packageName?.toString()
         if (paquet == packageName) return
         if (paquet != SNAPCHAT) {
-            // On a quitté Snapchat : on efface tout de suite.
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 handler.removeCallbacks(analyse)
-                viderCalque()
+                toutCacher()
             }
             return
         }
@@ -101,41 +127,62 @@ class TraductionService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        viderCalque()
+        toutCacher()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         retirerCalque()
+        retirerPastille()
+        retirerBoutonEcrire()
         traducteurs.values.forEach { it.close() }
         traducteurs.clear()
         if (::identifieur.isInitialized) identifieur.close()
         super.onDestroy()
     }
 
+    private fun toutCacher() {
+        viderCalque()
+        retirerPastille()
+        retirerBoutonEcrire()
+    }
+
     // ---------------------------------------------------------------- lecture
 
     private fun analyserEcran() {
-        if (!Reglages.actif(this)) { viderCalque(); return }
-
         val racine = rootInActiveWindow
         if (racine == null || racine.packageName?.toString() != SNAPCHAT) {
-            viderCalque(); return
+            toutCacher(); return
         }
 
         val hauteur = resources.displayMetrics.heightPixels
         val textes = ArrayList<Bloc>()
+        champ = null
         collecter(racine, textes)
 
-        // Est-on dans une conversation choisie ? On cherche le nom en haut de l'écran.
-        if (!Reglages.toutes(this)) {
-            val noms = Reglages.conversations(this).map { it.lowercase() }
-            val enTete = textes.filter { it.zone.top < hauteur * 0.15 }
-            val trouvee = enTete.any { b ->
-                val t = b.texte.lowercase()
-                noms.any { n -> n.isNotEmpty() && (t == n || t.contains(n)) }
-            }
-            if (!trouvee) { viderCalque(); return }
+        // Le nom de la conversation : le premier texte tout en haut de l'écran.
+        val enTete = textes.filter { it.zone.top < hauteur * 0.15 }
+        nomDetecte = enTete
+            .filter { it.texte.length <= 40 && it.texte.any { c -> c.isLetter() } }
+            .minWithOrNull(compareBy({ it.zone.top }, { it.zone.left }))
+            ?.texte
+
+        // Mode « choisir dans Snapchat » : on montre la pastille d'ajout.
+        if (Reglages.selection(this)) afficherPastille() else retirerPastille()
+
+        if (!Reglages.actif(this)) {
+            viderCalque(); retirerBoutonEcrire(); return
+        }
+
+        // Est-on dans une conversation choisie ?
+        val noms = Reglages.conversations(this)
+        val choisie = noms.firstOrNull { n ->
+            val nn = n.lowercase()
+            enTete.any { b -> val t = b.texte.lowercase(); t == nn || t.contains(nn) }
+        }
+        conversationCourante = choisie ?: if (Reglages.toutes(this)) nomDetecte else null
+        if (choisie == null && !Reglages.toutes(this)) {
+            viderCalque(); retirerBoutonEcrire(); return
         }
 
         // Messages : sous l'en-tête, et assez longs pour qu'on reconnaisse la langue.
@@ -147,23 +194,29 @@ class TraductionService : AccessibilityService() {
         for (m in messages) {
             val trad = cache.get(m.texte)
             when {
-                trad == null -> demanderTraduction(m.texte)
+                trad == null -> demanderTraduction(m.texte, conversationCourante)
                 trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(trad, m.zone))
             }
         }
         derniersBlocs = aAfficher
         dessiner(aAfficher)
+
+        majBoutonEcrire()
     }
 
     private fun collecter(n: AccessibilityNodeInfo?, sortie: MutableList<Bloc>) {
         if (n == null) return
         if (!n.isVisibleToUser) return
-        val texte = n.text?.toString()?.trim()
-        if (!texte.isNullOrEmpty() && !n.isEditable) {
-            val r = Rect()
-            n.getBoundsInScreen(r)
-            if (r.width() > 0 && r.height() > 0 && sortie.none { it.zone == r }) {
-                sortie.add(Bloc(texte, r))
+        if (n.isEditable) {
+            if (champ == null) champ = n
+        } else {
+            val texte = n.text?.toString()?.trim()
+            if (!texte.isNullOrEmpty()) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0 && sortie.none { it.zone == r }) {
+                    sortie.add(Bloc(texte, r))
+                }
             }
         }
         for (i in 0 until n.childCount) collecter(n.getChild(i), sortie)
@@ -171,7 +224,33 @@ class TraductionService : AccessibilityService() {
 
     // ------------------------------------------------------------ traduction
 
-    private fun demanderTraduction(texte: String) {
+    private fun nomLangue(code: String): String =
+        Locale(code).getDisplayLanguage(Locale.FRENCH).ifEmpty { code }
+
+    private fun traducteur(source: String, cible: String): Translator =
+        traducteurs.getOrPut("$source>$cible") {
+            Translation.getClient(
+                TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(cible).build()
+            )
+        }
+
+    /** Traduit, en téléchargeant le dictionnaire la première fois (~30 Mo). */
+    private fun traduireTexte(
+        texte: String, source: String, cible: String,
+        ok: (String) -> Unit, echec: () -> Unit
+    ) {
+        val cle = "$source>$cible"
+        val t = traducteur(source, cible)
+        val lancer = {
+            t.translate(texte).addOnSuccessListener { ok(it) }.addOnFailureListener { echec() }
+        }
+        if (cle in modelesPrets) { lancer(); return }
+        t.downloadModelIfNeeded(DownloadConditions.Builder().build())
+            .addOnSuccessListener { modelesPrets.add(cle); lancer() }
+            .addOnFailureListener { echec() }
+    }
+
+    private fun demanderTraduction(texte: String, conversation: String?) {
         if (!enCours.add(texte)) return
         identifieur.identifyLanguage(texte)
             .addOnSuccessListener { code ->
@@ -179,60 +258,213 @@ class TraductionService : AccessibilityService() {
                 if (source == null || source == CIBLE) {
                     cache.put(texte, PAS_A_TRADUIRE); enCours.remove(texte)
                 } else {
-                    traduire(texte, source)
+                    // On retient la langue de la personne pour traduire nos réponses.
+                    if (conversation != null) Reglages.setLangue(this, conversation, source)
+                    traduireTexte(texte, source, CIBLE,
+                        ok = { resultat ->
+                            cache.put(texte, resultat)
+                            enCours.remove(texte)
+                            handler.removeCallbacks(analyse)
+                            handler.postDelayed(analyse, 50)
+                        },
+                        echec = { enCours.remove(texte) })
                 }
             }
             .addOnFailureListener { enCours.remove(texte) }
     }
 
-    private fun traduire(texte: String, source: String) {
-        val cle = "$source>$CIBLE"
-        val traducteur = traducteurs.getOrPut(cle) {
-            Translation.getClient(
-                TranslatorOptions.Builder()
-                    .setSourceLanguage(source)
-                    .setTargetLanguage(CIBLE)
-                    .build()
-            )
+    // ------------------------------------------------- outils d'affichage
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun sombre() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+
+    private fun parametres(touchable: Boolean, plein: Boolean): WindowManager.LayoutParams {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (!touchable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val taille = if (plein) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
+        val p = WindowManager.LayoutParams(
+            taille, taille,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            flags, PixelFormat.TRANSLUCENT
+        )
+        p.gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            p.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
-        val lancer = {
-            traducteur.translate(texte)
-                .addOnSuccessListener { resultat ->
-                    cache.put(texte, resultat)
-                    enCours.remove(texte)
-                    handler.removeCallbacks(analyse)
-                    handler.postDelayed(analyse, 50)
-                }
-                .addOnFailureListener { enCours.remove(texte) }
-        }
-        if (cle in modelesPrets) { lancer(); return }
-        // Premier usage d'une langue : le modèle (~30 Mo) se télécharge une fois.
-        traducteur.downloadModelIfNeeded(DownloadConditions.Builder().build())
-            .addOnSuccessListener { modelesPrets.add(cle); lancer() }
-            .addOnFailureListener { enCours.remove(texte) }
+        return p
     }
 
-    // ------------------------------------------------------------- affichage
+    /** Une pastille arrondie, style bulle système, avec une icône et un texte. */
+    private fun creerPilule(icone: Int, texte: String, fond: Int): Pair<LinearLayout, TextView> {
+        val pilule = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(fond)
+            }
+            elevation = dp(8).toFloat()
+        }
+        pilule.addView(ImageView(this).apply {
+            setImageResource(icone)
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+        }, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val tv = TextView(this).apply {
+            text = texte
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(8), 0, 0, 0)
+            maxLines = 1
+        }
+        pilule.addView(tv)
+        return pilule to tv
+    }
+
+    private fun apparition(v: View) {
+        v.alpha = 0f; v.scaleX = 0.85f; v.scaleY = 0.85f
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setInterpolator(OvershootInterpolator(2f)).setDuration(280).start()
+    }
+
+    // ------------------------------------------- pastille « ajouter la conversation »
+
+    private var textePastille: TextView? = null
+
+    private fun afficherPastille() {
+        val nom = nomDetecte
+        val message = if (nom != null) "Ajouter « $nom »" else "Ouvrez une conversation…"
+        if (pastille == null) {
+            val (vue, tv) = creerPilule(R.drawable.ic_add, message, Color.parseColor("#FF007AFF"))
+            // Petite croix pour annuler.
+            vue.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_close)
+                imageTintList = ColorStateList.valueOf(Color.argb(200, 255, 255, 255))
+                setPadding(dp(12), 0, 0, 0)
+                setOnClickListener {
+                    Reglages.setSelection(this@TraductionService, false)
+                    retirerPastille()
+                }
+            }, LinearLayout.LayoutParams(dp(32), dp(20)))
+            tv.setOnClickListener { ajouterConversationDetectee() }
+            val p = parametres(touchable = true, plein = false)
+            p.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            p.y = dp(140)
+            windowManager.addView(vue, p)
+            apparition(vue)
+            pastille = vue
+            textePastille = tv
+        }
+        textePastille?.text = message
+        lancerSurveillance()
+    }
+
+    private fun ajouterConversationDetectee() {
+        val nom = nomDetecte ?: return
+        Reglages.ajouterConversation(this, nom)
+        Reglages.setSelection(this, false)
+        retirerPastille()
+        Toast.makeText(this, "« $nom » ajoutée ✓", Toast.LENGTH_SHORT).show()
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
+    }
+
+    private fun retirerPastille() {
+        pastille?.let { runCatching { windowManager.removeView(it) } }
+        pastille = null
+        textePastille = null
+    }
+
+    // ------------------------------------------- bouton « traduire mon message »
+
+    private var texteEcrire: TextView? = null
+
+    private fun langueDeReponse(): String =
+        conversationCourante?.let { Reglages.langue(this, it) } ?: TranslateLanguage.ENGLISH
+
+    private fun majBoutonEcrire() {
+        val c = champ
+        val texte = c?.takeIf { !it.isShowingHintText }?.text?.toString()?.trim()
+        if (!Reglages.ecrire(this) || c == null || texte.isNullOrEmpty()) {
+            if (!traductionEcritureEnCours) retirerBoutonEcrire()
+            return
+        }
+        val zone = Rect()
+        c.getBoundsInScreen(zone)
+        val libelle = if (traductionEcritureEnCours) "Traduction…"
+            else "Traduire en ${nomLangue(langueDeReponse())}"
+
+        if (boutonEcrire == null) {
+            val (vue, tv) = creerPilule(R.drawable.ic_translate, libelle,
+                if (sombre()) Color.parseColor("#FF2C2C2E") else Color.parseColor("#FF1C1C1E"))
+            vue.setOnClickListener { traduireMonMessage() }
+            windowManager.addView(vue, parametres(touchable = true, plein = false))
+            apparition(vue)
+            boutonEcrire = vue
+            texteEcrire = tv
+        }
+        texteEcrire?.text = libelle
+        val p = boutonEcrire!!.layoutParams as WindowManager.LayoutParams
+        p.x = zone.left
+        p.y = (zone.top - dp(52)).coerceAtLeast(0)
+        runCatching { windowManager.updateViewLayout(boutonEcrire, p) }
+        lancerSurveillance()
+    }
+
+    private fun traduireMonMessage() {
+        val c = champ ?: return
+        c.refresh()
+        val texte = c.text?.toString()?.trim()
+        if (texte.isNullOrEmpty() || c.isShowingHintText) return
+        val cible = langueDeReponse()
+        traductionEcritureEnCours = true
+        texteEcrire?.text = "Traduction…"
+
+        identifieur.identifyLanguage(texte)
+            .addOnSuccessListener { code ->
+                val source = (if (code == "und") null else TranslateLanguage.fromLanguageTag(code))
+                    ?: CIBLE
+                if (source == cible) { traductionEcritureEnCours = false; majBoutonEcrire(); return@addOnSuccessListener }
+                traduireTexte(texte, source, cible,
+                    ok = { resultat ->
+                        val args = Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, resultat
+                            )
+                        }
+                        c.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        traductionEcritureEnCours = false
+                        majBoutonEcrire()
+                    },
+                    echec = {
+                        traductionEcritureEnCours = false
+                        Toast.makeText(this, "Traduction impossible pour l'instant", Toast.LENGTH_SHORT).show()
+                        majBoutonEcrire()
+                    })
+            }
+            .addOnFailureListener { traductionEcritureEnCours = false; majBoutonEcrire() }
+    }
+
+    private fun retirerBoutonEcrire() {
+        boutonEcrire?.let { runCatching { windowManager.removeView(it) } }
+        boutonEcrire = null
+        texteEcrire = null
+    }
+
+    // ------------------------------------------------- traductions des messages
 
     private fun assurerCalque(): FrameLayout {
         calque?.let { return it }
         val vue = FrameLayout(this)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        )
-        params.gravity = Gravity.TOP or Gravity.START
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            params.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
-        windowManager.addView(vue, params)
+        windowManager.addView(vue, parametres(touchable = false, plein = true))
         calque = vue
         // Une fois placé, on redessine avec le bon décalage.
         vue.post { dessiner(derniersBlocs) }
@@ -247,10 +479,8 @@ class TraductionService : AccessibilityService() {
         val origine = IntArray(2)
         vue.getLocationOnScreen(origine)
 
-        val sombre = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val fond = if (sombre) Color.BLACK else Color.WHITE
-        val encre = if (sombre) Color.WHITE else Color.BLACK
+        val fond = if (sombre()) Color.BLACK else Color.WHITE
+        val encre = if (sombre()) Color.WHITE else Color.BLACK
 
         for (b in blocs) {
             val tv = TextView(this)
@@ -268,8 +498,7 @@ class TraductionService : AccessibilityService() {
             vue.addView(tv, lp)
         }
         vue.visibility = View.VISIBLE
-        handler.removeCallbacks(surveillance)
-        handler.postDelayed(surveillance, 500)
+        lancerSurveillance()
     }
 
     private fun viderCalque() {
