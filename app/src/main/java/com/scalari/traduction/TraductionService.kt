@@ -667,6 +667,12 @@ class TraductionService : AccessibilityService() {
             tv.visibility = View.VISIBLE
             if (tv.text.toString() != b.texte) tv.text = b.texte
             tv.setTextColor(encre)
+            val taille = tailleTexte(b)
+            if (taille != tv.tag) {
+                tv.tag = taille
+                tv.setAutoSizeTextTypeUniformWithConfiguration(
+                    minOf(dp(8), taille), taille, 1, TypedValue.COMPLEX_UNIT_PX)
+            }
             tv.setBackgroundColor(fond)
             val lp = tv.layoutParams as FrameLayout.LayoutParams
             val g = b.zone.left - origine[0]
@@ -681,18 +687,49 @@ class TraductionService : AccessibilityService() {
             }
         }
         suivis = couples
-        vue.visibility = View.VISIBLE
+        // Apparition en fondu si elles étaient cachées.
+        vue.animate().cancel()
+        if (vue.visibility != View.VISIBLE || vue.alpha < 1f) {
+            if (vue.visibility != View.VISIBLE) vue.alpha = 0f
+            vue.visibility = View.VISIBLE
+            vue.animate().alpha(1f).setDuration(160).start()
+        }
         lancerSurveillance()
         // Si ça bouge encore, le suivi image par image reprend aussitôt.
         if (android.os.SystemClock.uptimeMillis() - dernierMouvement < 250) lancerSuivi()
     }
 
+    /** Taille de police du message d'origine : on s'adapte à Snapchat, même s'il change. */
+    private val taillesConnues = LruCache<String, Int>(300)
+
+    private fun tailleTexte(b: Bloc): Int {
+        taillesConnues.get(b.original)?.let { return it }
+        val parDefaut = (15 * resources.displayMetrics.scaledDensity).toInt()
+        val n = b.noeud ?: return parDefaut
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return parDefaut
+        val taille = runCatching {
+            n.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY, Bundle())
+            n.extraRenderingInfo?.textSizeInPx?.toInt()
+        }.getOrNull()?.takeIf { it > 0 } ?: parDefaut
+        taillesConnues.put(b.original, taille)
+        return taille
+    }
+
     private fun viderCalque() {
         suivis = emptyList()
         derniersBlocs = emptyList()
-        contenu?.translationY = 0f
-        contenu?.removeAllViews()
-        calque?.visibility = View.INVISIBLE
+        val vue = calque ?: return
+        if (vue.visibility != View.VISIBLE || vue.alpha == 0f) {
+            contenu?.removeAllViews(); vue.visibility = View.INVISIBLE; return
+        }
+        // Les traductions s'effacent en douceur (fenêtre réduite, appli quittée...).
+        vue.animate().cancel()
+        vue.animate().alpha(0f).setDuration(220).withEndAction {
+            if (suivis.isEmpty()) {
+                contenu?.removeAllViews()
+                vue.visibility = View.INVISIBLE
+            }
+        }.start()
     }
 
     private fun retirerCalque() {
