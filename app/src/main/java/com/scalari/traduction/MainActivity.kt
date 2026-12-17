@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -464,7 +463,4 @@ class MainActivity : Base() {
         // Activé après le départ, sinon onResume l'annulerait.
         window.decorView.postDelayed({ Reglages.setSelection(this, true) }, 300)
     }
-
-    @Suppress("unused")
-    private val inutilise = ColorDrawable(Color.TRANSPARENT)
 }

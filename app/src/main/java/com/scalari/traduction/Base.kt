@@ -125,14 +125,6 @@ abstract class Base : Activity() {
         setPadding(dp(16), dp(26), dp(16), dp(7))
     }
 
-    protected fun notePied(t: String) = TextView(this).apply {
-        text = t
-        textSize = 13f
-        setTextColor(gris)
-        setLineSpacing(0f, 1.15f)
-        setPadding(dp(16), dp(7), dp(16), 0)
-    }
-
     protected fun carteVide(animee: Boolean = true) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable().apply { cornerRadius = dpf(14); setColor(carte) }
@@ -376,18 +368,6 @@ abstract class Base : Activity() {
         }
         setOnClickListener { action() }
         effetAppui(this, 0.92f)
-    }
-
-    protected fun boutonRond(icone: Int, couleur: Int, action: () -> Unit) = FrameLayout(this).apply {
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(couleur) }
-        addView(ImageView(this@Base).apply {
-            setImageResource(icone)
-            imageTintList = ColorStateList.valueOf(Color.WHITE)
-        }, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
-        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-        setOnClickListener {
-            animate().scaleX(0f).scaleY(0f).setDuration(160).withEndAction { action() }.start()
-        }
     }
 
     /** Bouton icône rond et discret (engrenage, retour...). */
