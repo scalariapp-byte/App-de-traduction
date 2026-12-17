@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
@@ -60,7 +61,16 @@ class MainActivity : Base() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         sousTitreAcces = ligneAcces.findViewWithTag("sous")
-        pageConversations.addView(carte(ligneAcces))
+        // Continuer à marcher appli fermée : pas de limite de batterie + démarrage auto (Xiaomi).
+        val ligneFond = ligne(R.drawable.ic_power, vert, "Fonctionner appli fermée",
+            sousTitre = "", chevron = true) { autoriserArrierePlan() }
+        sousTitreFond = ligneFond.findViewWithTag("sous")
+        val lignes = mutableListOf<View>(ligneAcces, ligneFond)
+        if (Build.MANUFACTURER.lowercase() in listOf("xiaomi", "redmi", "poco")) {
+            lignes += ligne(R.drawable.ic_refresh, orange, "Démarrage automatique",
+                sousTitre = "À activer sur Xiaomi / Poco", chevron = true) { ouvrirDemarrageXiaomi() }
+        }
+        pageConversations.addView(carte(*lignes.toTypedArray()))
 
         // Le bouton principal, bien en vue.
         pageConversations.addView(boutonPrincipal(R.drawable.ic_add, "Choisir une conversation") {
@@ -258,6 +268,34 @@ class MainActivity : Base() {
         }
     }
 
+    private var sousTitreFond: TextView? = null
+
+    private fun sansLimiteBatterie() =
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun autoriserArrierePlan() {
+        if (sansLimiteBatterie()) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:$packageName")))
+            return
+        }
+        runCatching {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:$packageName")))
+        }
+    }
+
+    /** Écran Xiaomi « Démarrage automatique » (sinon, les infos de l'appli). */
+    private fun ouvrirDemarrageXiaomi() {
+        val xiaomi = Intent().setComponent(android.content.ComponentName("com.miui.securitycenter",
+            "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+        runCatching { startActivity(xiaomi) }.onFailure {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:$packageName")))
+        }
+    }
+
     private fun majBadge() {
         val acces = serviceActive()
         val enMarche = acces && Reglages.actif(this)
@@ -273,6 +311,11 @@ class MainActivity : Base() {
             setColor(Color.argb(38, Color.red(couleur), Color.green(couleur), Color.blue(couleur)))
         }
         if (!::sousTitreAcces.isInitialized) return
+        sousTitreFond?.let {
+            val ok = sansLimiteBatterie()
+            it.text = if (ok) "Autorisé" else "À autoriser"
+            it.setTextColor(if (ok) vert else orange)
+        }
         sousTitreAcces.text = if (acces) "Accordée" else "À accorder"
         sousTitreAcces.setTextColor(if (acces) vert else orange)
     }
