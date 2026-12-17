@@ -54,6 +54,7 @@ class TraductionService : AccessibilityService() {
     private lateinit var windowManager: WindowManager
 
     private var calque: FrameLayout? = null          // traductions par-dessus les messages
+    private var contenu: FrameLayout? = null         // ce qui glisse pendant le défilement
     private var pastille: LinearLayout? = null       // « Ajouter cette conversation »
     private var boutonEcrire: LinearLayout? = null   // « Traduire mon message »
 
@@ -76,6 +77,7 @@ class TraductionService : AccessibilityService() {
     private val analyse = Runnable {
         analysePrevue = false
         derniereAnalyse = android.os.SystemClock.uptimeMillis()
+        instantReleve = derniereAnalyse
         analyserEcran()
     }
 
@@ -150,10 +152,27 @@ class TraductionService : AccessibilityService() {
             }
             return
         }
-        // On recalcule régulièrement PENDANT le défilement (et pas seulement à la fin),
-        // pour que les traductions suivent les messages.
+        // Défilement : Android nous dit de combien de pixels la liste a bougé.
+        // On décale aussitôt toutes les traductions d'autant, sans attendre :
+        // elles restent « collées » aux messages, même en défilant vite.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            val dy = event.scrollDeltaY
+            if (dy != 0 && dy != -1 && event.eventTime > instantReleve) {
+                decalage += -signe * dy
+                contenu?.translationY = decalage.toFloat()
+            }
+        }
+        // Et on recalcule les positions exactes très régulièrement, pour corriger.
         planifierAnalyse()
     }
+
+    /** Décalage appliqué depuis le dernier relevé exact des positions. */
+    private var decalage = 0
+    /** Sens du défilement (+1 / -1), vérifié et corrigé tout seul si besoin. */
+    private var signe = 1
+    private var erreursDeSens = 0
+    private var instantReleve = 0L
+    private var anciennesPositions: Map<String, Int> = emptyMap()
 
     private var analysePrevue = false
     private var derniereAnalyse = 0L
@@ -526,28 +545,63 @@ class TraductionService : AccessibilityService() {
     private fun assurerCalque(): FrameLayout {
         calque?.let { return it }
         val vue = FrameLayout(this)
+        val interieur = FrameLayout(this)
+        vue.addView(interieur, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         windowManager.addView(vue, parametres(touchable = false, plein = true))
         calque = vue
+        contenu = interieur
         // Une fois placé, on redessine avec le bon décalage.
         vue.post { dessiner(derniersBlocs) }
         return vue
     }
 
+    /** Vérifie que les traductions ont bougé dans le bon sens ; sinon, on inverse. */
+    private fun verifierSens(blocs: List<Bloc>, applique: Int) {
+        if (kotlin.math.abs(applique) < 40) return
+        var bon = 0; var faux = 0
+        for (b in blocs) {
+            val avant = anciennesPositions[b.texte] ?: continue
+            val reel = b.zone.top - avant
+            if (kotlin.math.abs(reel) < 20) continue
+            if ((reel > 0) == (applique > 0)) bon++ else faux++
+        }
+        if (faux > bon) {
+            if (++erreursDeSens >= 2) { signe = -signe; erreursDeSens = 0 }
+        } else if (bon > 0) erreursDeSens = 0
+    }
+
     private fun dessiner(blocs: List<Bloc>) {
         if (blocs.isEmpty()) { viderCalque(); return }
         val vue = assurerCalque()
+        val zone = contenu ?: return
+
+        verifierSens(blocs, decalage)
+        anciennesPositions = blocs.associate { it.texte to it.zone.top }
+
+        // Positions exactes relevées : on repart de zéro.
+        decalage = 0
+        zone.translationY = 0f
 
         val origine = IntArray(2)
         vue.getLocationOnScreen(origine)
+
+        // On n'affiche les traductions que dans la zone des messages
+        // (jamais par-dessus l'en-tête ni la barre d'écriture, même en glissant).
+        val hauteur = resources.displayMetrics.heightPixels
+        val bas = champ?.let { c -> Rect().also { c.getBoundsInScreen(it) }.top }
+            ?.takeIf { it > hauteur / 2 } ?: hauteur
+        vue.clipBounds = Rect(0, (hauteur * 0.14).toInt() - origine[1], vue.width.coerceAtLeast(1),
+            bas - origine[1])
 
         val fond = if (sombre()) Color.BLACK else Color.WHITE
         val encre = if (sombre()) Color.WHITE else Color.BLACK
 
         // On garde les mêmes étiquettes d'une fois sur l'autre et on les déplace :
         // pas d'effacement, donc pas de clignotement.
-        while (vue.childCount > blocs.size) vue.removeViewAt(vue.childCount - 1)
-        while (vue.childCount < blocs.size) {
-            vue.addView(TextView(this).apply {
+        while (zone.childCount > blocs.size) zone.removeViewAt(zone.childCount - 1)
+        while (zone.childCount < blocs.size) {
+            zone.addView(TextView(this).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 includeFontPadding = false
                 setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, TypedValue.COMPLEX_UNIT_SP)
@@ -555,7 +609,7 @@ class TraductionService : AccessibilityService() {
         }
 
         blocs.forEachIndexed { i, b ->
-            val tv = vue.getChildAt(i) as TextView
+            val tv = zone.getChildAt(i) as TextView
             if (tv.text.toString() != b.texte) tv.text = b.texte
             tv.setTextColor(encre)
             tv.setBackgroundColor(fond)
@@ -577,12 +631,15 @@ class TraductionService : AccessibilityService() {
 
     private fun viderCalque() {
         derniersBlocs = emptyList()
-        calque?.removeAllViews()
+        decalage = 0
+        contenu?.translationY = 0f
+        contenu?.removeAllViews()
         calque?.visibility = View.INVISIBLE
     }
 
     private fun retirerCalque() {
         calque?.let { runCatching { windowManager.removeView(it) } }
         calque = null
+        contenu = null
     }
 }
