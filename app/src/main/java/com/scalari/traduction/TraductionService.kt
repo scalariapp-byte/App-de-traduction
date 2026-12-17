@@ -55,6 +55,23 @@ class TraductionService : AccessibilityService() {
 
     private val analyse = Runnable { analyserEcran() }
 
+    /**
+     * Android n'envoie au service QUE les évènements de Snapchat (voir accessibility_config.xml) :
+     * le service ne lit jamais les autres applis (banque, messages, mots de passe...).
+     * Comme on ne reçoit rien quand on quitte Snapchat, on vérifie régulièrement,
+     * tant qu'une traduction est affichée, que Snapchat est toujours au premier plan.
+     */
+    private val surveillance = object : Runnable {
+        override fun run() {
+            if (calque?.visibility != View.VISIBLE) return
+            if (rootInActiveWindow?.packageName?.toString() != SNAPCHAT) {
+                viderCalque()
+                return
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -251,6 +268,8 @@ class TraductionService : AccessibilityService() {
             vue.addView(tv, lp)
         }
         vue.visibility = View.VISIBLE
+        handler.removeCallbacks(surveillance)
+        handler.postDelayed(surveillance, 500)
     }
 
     private fun viderCalque() {
