@@ -2,6 +2,7 @@ package com.scalari.traduction
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -9,14 +10,16 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.inputmethod.EditorInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,7 +31,12 @@ class MainActivity : Base() {
     private lateinit var sousTitreAcces: TextView
     private lateinit var carteApplis: LinearLayout
     private lateinit var carteConversations: LinearLayout
-    private var saisieOuverte = false
+
+    private lateinit var defile: ScrollView
+    private lateinit var pageConversations: LinearLayout
+    private lateinit var pageApplis: LinearLayout
+    private val onglets = ArrayList<Pair<ImageView, TextView>>()
+    private var ongletActif = 0
 
     /** Messageries proposées en premier dans la liste. */
     private val messageries = listOf(
@@ -42,38 +50,53 @@ class MainActivity : Base() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = nouvellePage()
 
-        page.addView(enTete())
+        // ---------------- Onglet « Conversations »
+        pageConversations = nouvellePage()
+        pageConversations.addView(enTete("Conversations", avecBadge = true))
 
-        page.addView(titreSection("Service"))
+        pageConversations.addView(titreSection("Service"))
         val ligneAcces = ligne(R.drawable.ic_accessibility, bleu, "Autorisation de lecture",
             sousTitre = "", chevron = true) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         sousTitreAcces = ligneAcces.findViewWithTag("sous")
-        page.addView(carte(
+        pageConversations.addView(carte(
             ligne(R.drawable.ic_power, vert, "Traduction",
                 droite = interrupteur(Reglages.actif(this)) { Reglages.setActif(this, it); majBadge() }),
             ligneAcces
         ))
 
-        page.addView(titreSection("Applications"))
-        carteApplis = carteVide()
-        page.addView(carteApplis)
+        // Le bouton principal, bien en vue.
+        pageConversations.addView(boutonPrincipal(R.drawable.ic_add, "Choisir une conversation") {
+            choisirConversation()
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
 
-        page.addView(titreSection("Conversations"))
+        pageConversations.addView(titreSection("Conversations traduites"))
         carteConversations = carteVide()
-        page.addView(carteConversations)
+        pageConversations.addView(carteConversations)
 
-        page.addView(titreSection("Mes réponses"))
-        page.addView(carte(
-            ligne(R.drawable.ic_keyboard, indigo, "Traduire ce que j'écris",
-                sousTitre = "Dans la langue de la personne",
-                droite = interrupteur(Reglages.ecrire(this)) { Reglages.setEcrire(this, it) })
-        ))
+        // ---------------- Onglet « Applications »
+        pageApplis = nouvellePage()
+        pageApplis.addView(enTete("Applications", avecBadge = false))
+        pageApplis.addView(titreSection("Applications choisies"))
+        carteApplis = carteVide()
+        pageApplis.addView(carteApplis)
 
-        afficherPage(page)
+        // ---------------- Assemblage : contenu + barre d'onglets en bas
+        val racine = FrameLayout(this).apply { setBackgroundColor(fond) }
+        defile = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(84))
+        }
+        racine.addView(defile, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        racine.addView(barreOnglets(), FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT,
+            Gravity.BOTTOM))
+        setContentView(racine)
+
+        montrerOnglet(0, anime = false)
+        animerEntree(pageConversations)
     }
 
     override fun onResume() {
@@ -86,13 +109,76 @@ class MainActivity : Base() {
         dessinerConversations()
     }
 
+    // ================================================================ onglets
+
+    private fun barreOnglets(): View {
+        val barre = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(6), dp(8), dp(10))
+            background = GradientDrawable().apply {
+                setColor(if (nuit) 0xF21C1C1E.toInt() else 0xF2F9F9F9.toInt())
+            }
+            elevation = dpf(8)
+        }
+        // Fin liseré en haut de la barre, comme sur Mac / iPhone.
+        val cadre = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cadre.addView(separateur(), LinearLayout.LayoutParams(MATCH_PARENT, 1))
+        cadre.addView(barre, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val items = listOf(R.drawable.ic_chat to "Conversations", R.drawable.ic_apps to "Applications")
+        items.forEachIndexed { i, (icone, nom) ->
+            val bouton = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, dp(2))
+                setOnClickListener { montrerOnglet(i, anime = true) }
+            }
+            effetAppui(bouton, 0.9f)
+            val img = ImageView(this).apply { setImageResource(icone) }
+            val txt = TextView(this).apply {
+                text = nom
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(3), 0, 0)
+            }
+            bouton.addView(img, LinearLayout.LayoutParams(dp(24), dp(24)))
+            bouton.addView(txt)
+            barre.addView(bouton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            onglets += img to txt
+        }
+        return cadre
+    }
+
+    private fun montrerOnglet(i: Int, anime: Boolean) {
+        val versLaDroite = i > ongletActif
+        ongletActif = i
+        onglets.forEachIndexed { j, (img, txt) ->
+            val c = if (j == i) bleu else gris
+            img.imageTintList = ColorStateList.valueOf(c)
+            txt.setTextColor(c)
+            if (j == i && anime) rebond(img)
+        }
+        val page = if (i == 0) pageConversations else pageApplis
+        if (page.parent === defile) return
+        defile.removeAllViews()
+        defile.addView(page)
+        defile.scrollTo(0, 0)
+        if (anime) {
+            page.alpha = 0f
+            page.translationX = dpf(if (versLaDroite) 40 else -40)
+            page.animate().alpha(1f).translationX(0f).setDuration(260)
+                .setInterpolator(DecelerateInterpolator(1.5f)).start()
+        }
+    }
+
     // ================================================================ en-tête
 
-    private fun enTete(): View {
+    private fun enTete(titre: String, avecBadge: Boolean): View {
         val bloc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val rangee = FrameLayout(this)
-        rangee.addView(grandTitre("Traduction"),
+        rangee.addView(grandTitre(titre),
             FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
         rangee.addView(boutonIcone(R.drawable.ic_settings) { v ->
             v.animate().rotationBy(90f).setDuration(300).start()
@@ -103,14 +189,16 @@ class MainActivity : Base() {
             topMargin = dp(12)
         })
 
-        badge = TextView(this).apply {
-            textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(dp(12), dp(5), dp(12), dp(5))
+        if (avecBadge) {
+            badge = TextView(this).apply {
+                textSize = 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+            }
+            bloc.addView(badge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(6); marginStart = dp(4)
+            })
         }
-        bloc.addView(badge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-            topMargin = dp(6); marginStart = dp(4)
-        })
         return bloc
     }
 
@@ -169,25 +257,72 @@ class MainActivity : Base() {
 
     private fun choisirAppli() {
         val liste = applisInstallees()
-        val contenu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val corps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val boite = AlertDialog.Builder(this)
             .setTitle("Ajouter une application")
-            .setView(ScrollView(this).apply { addView(contenu) })
+            .setView(corps)
             .setNegativeButton("Fermer", null)
             .create()
-        contenu.addView(TextView(this).apply {
-            text = "Les applis de banque, paiement, santé, administration et mots de passe ne sont jamais proposées."
-            textSize = 13f
-            setTextColor(gris)
-            setPadding(dp(20), dp(4), dp(20), dp(8))
+
+        // Barre de recherche, façon Spotlight.
+        val recherche = EditText(this).apply {
+            hint = "Rechercher"
+            textSize = 16f
+            setTextColor(encre)
+            setHintTextColor(gris)
+            isSingleLine = true
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dpf(12)
+                setColor(if (nuit) 0xFF2C2C2E.toInt() else 0xFFEEEEF0.toInt())
+            }
+        }
+        corps.addView(recherche, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(20), dp(4), dp(20), dp(8))
         })
-        for (a in liste) {
-            contenu.addView(ligneAppli(a.icone, a.nom) {
+
+        val contenu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val lignes = liste.map { a ->
+            a to ligneAppli(a.icone, a.nom) {
                 Reglages.ajouterAppli(this, a.paquet)
                 boite.dismiss()
                 dessinerApplis()
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
         }
+        lignes.forEach { (_, v) -> contenu.addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        val vide = TextView(this).apply {
+            text = "Aucune application trouvée"
+            textSize = 14f
+            setTextColor(gris)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(24))
+            visibility = View.GONE
+        }
+        contenu.addView(vide)
+        contenu.addView(TextView(this).apply {
+            text = "Les applis de banque, paiement, santé, administration et mots de passe ne sont jamais proposées."
+            textSize = 12f
+            setTextColor(gris)
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        })
+        corps.addView(ScrollView(this).apply { addView(contenu) },
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(420)))
+
+        recherche.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s.toString().trim().lowercase()
+                var n = 0
+                lignes.forEach { (a, v) ->
+                    val ok = q.isEmpty() || a.nom.lowercase().contains(q)
+                    v.visibility = if (ok) View.VISIBLE else View.GONE
+                    if (ok) n++
+                }
+                vide.visibility = if (n == 0) View.VISIBLE else View.GONE
+            }
+        })
+
         boite.window?.setBackgroundDrawable(GradientDrawable().apply {
             cornerRadius = dpf(18); setColor(carte)
         })
@@ -198,58 +333,20 @@ class MainActivity : Base() {
 
     private fun dessinerConversations() {
         val lignes = ArrayList<View>()
-
-        lignes += ligne(R.drawable.ic_chat, orange, "Choisir une conversation",
-            sousTitre = "Dans l'appli, sans rien taper", chevron = true,
-            couleurTitre = bleu) { choisirConversation() }
-
-        for (nom in Reglages.conversations(this).sortedBy { it.lowercase() }) {
+        val noms = Reglages.conversations(this).sortedBy { it.lowercase() }
+        for (nom in noms) {
             val moins = boutonRond(R.drawable.ic_remove, rouge) {
                 Reglages.retirerConversation(this, nom)
                 dessinerConversations()
             }
             lignes += ligne(R.drawable.ic_person, grisTuile, nom, droite = moins)
         }
-
-        lignes += if (saisieOuverte) ligneSaisie()
-        else ligne(R.drawable.ic_edit, grisTuile, "Écrire un nom à la main") {
-            saisieOuverte = true; dessinerConversations()
+        if (noms.isEmpty()) {
+            lignes += ligne(R.drawable.ic_chat, grisTuile,
+                if (Reglages.toutes(this)) "Toutes les conversations sont traduites" else "Aucune pour l'instant",
+                couleurTitre = gris)
         }
-
-        lignes += ligne(R.drawable.ic_public, violet, "Toutes les conversations",
-            droite = interrupteur(Reglages.toutes(this)) { Reglages.setToutes(this, it) })
-
         remplirCarte(carteConversations, lignes)
-    }
-
-    private fun ligneSaisie(): View {
-        val rangee = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(6), dp(10), dp(6))
-            minimumHeight = dp(52)
-        }
-        val saisie = EditText(this).apply {
-            hint = "Nom, comme en haut de la conversation"
-            textSize = 16f
-            setTextColor(encre)
-            setHintTextColor(gris)
-            background = ColorDrawable(Color.TRANSPARENT)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            isSingleLine = true
-        }
-        val valider = {
-            val t = saisie.text.toString().trim()
-            if (t.isNotEmpty()) Reglages.ajouterConversation(this, t)
-            saisieOuverte = false
-            dessinerConversations()
-        }
-        saisie.setOnEditorActionListener { _, _, _ -> valider(); true }
-        rangee.addView(saisie, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        rangee.addView(pilule("OK", bleu) { valider() })
-        saisie.post { saisie.requestFocus() }
-        return rangee
     }
 
     private fun choisirConversation() {
@@ -260,7 +357,10 @@ class MainActivity : Base() {
         }
         val applis = Reglages.applis(this).mapNotNull { infosAppli(it) }
         when (applis.size) {
-            0 -> { Toast.makeText(this, "Ajoutez d'abord une application", Toast.LENGTH_SHORT).show(); choisirAppli() }
+            0 -> {
+                Toast.makeText(this, "Ajoutez d'abord une application", Toast.LENGTH_SHORT).show()
+                montrerOnglet(1, anime = true)
+            }
             1 -> ouvrirPourChoisir(applis[0].paquet)
             else -> {
                 val contenu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -288,4 +388,7 @@ class MainActivity : Base() {
         // Activé après le départ, sinon onResume l'annulerait.
         window.decorView.postDelayed({ Reglages.setSelection(this, true) }, 300)
     }
+
+    @Suppress("unused")
+    private val inutilise = ColorDrawable(Color.TRANSPARENT)
 }

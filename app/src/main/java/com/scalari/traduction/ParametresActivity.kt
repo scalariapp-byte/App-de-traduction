@@ -75,6 +75,28 @@ class ParametresActivity : Base() {
         })
         page.addView(grandTitre("Paramètres"))
 
+        // ---- Apparence
+        page.addView(titreSection("Apparence"))
+        val apparence = carteVide()
+        apparence.addView(selecteur(listOf("Automatique", "Clair", "Sombre"), Reglages.theme(this)) { t ->
+            Reglages.setTheme(this, t)
+            window.decorView.postDelayed({ recreate() }, 180)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(12), dp(12), dp(12), dp(12))
+        })
+        page.addView(apparence)
+
+        // ---- Traduction
+        page.addView(titreSection("Traduction"))
+        page.addView(carte(
+            ligne(R.drawable.ic_keyboard, indigo, "Traduire ce que j'écris",
+                sousTitre = "Dans la langue de la personne",
+                droite = interrupteur(Reglages.ecrire(this)) { Reglages.setEcrire(this, it) }),
+            ligne(R.drawable.ic_public, violet, "Toutes les conversations",
+                sousTitre = "Sans avoir à les choisir",
+                droite = interrupteur(Reglages.toutes(this)) { Reglages.setToutes(this, it) })
+        ))
+
         // ---- Général
         page.addView(titreSection("Général"))
         page.addView(carte(

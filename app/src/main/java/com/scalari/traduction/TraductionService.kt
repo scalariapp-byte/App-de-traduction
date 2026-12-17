@@ -422,7 +422,12 @@ class TraductionService : AccessibilityService() {
 
     private fun afficherPastille() {
         val nom = nomDetecte
-        val message = if (nom != null) "Ajouter « $nom »" else "Ouvrez une conversation…"
+        val deja = nom != null && Reglages.conversations(this).any { it.equals(nom, ignoreCase = true) }
+        val message = when {
+            nom == null -> "Ouvrez une conversation…"
+            deja -> "« $nom » déjà ajoutée ✓"
+            else -> "Ajouter « $nom »"
+        }
         if (pastille == null) {
             val (vue, tv) = creerPilule(R.drawable.ic_add, message, Color.parseColor("#FF007AFF"))
             // Petite croix pour annuler.
@@ -450,6 +455,12 @@ class TraductionService : AccessibilityService() {
 
     private fun ajouterConversationDetectee() {
         val nom = nomDetecte ?: return
+        if (Reglages.conversations(this).any { it.equals(nom, ignoreCase = true) }) {
+            // Déjà dans la liste : on ferme simplement la bulle.
+            Reglages.setSelection(this, false)
+            retirerPastille()
+            return
+        }
         Reglages.ajouterConversation(this, nom)
         Reglages.setSelection(this, false)
         retirerPastille()
@@ -591,8 +602,17 @@ class TraductionService : AccessibilityService() {
         // On n'affiche les traductions que dans la zone des messages
         // (jamais par-dessus l'en-tête ni la barre d'écriture, même en glissant).
         val hauteur = resources.displayMetrics.heightPixels
-        val bas = champ?.let { c -> Rect().also { c.getBoundsInScreen(it) }.top }
-            ?.takeIf { it > hauteur / 2 } ?: hauteur
+        // Bas de la zone : la barre d'écriture, et surtout le haut du clavier s'il est ouvert.
+        var bas = champ?.let { c -> Rect().also { c.getBoundsInScreen(it) }.top }
+            ?.takeIf { it > hauteur * 0.3 } ?: hauteur
+        runCatching {
+            for (w in windows) {
+                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    val r = Rect(); w.getBoundsInScreen(r)
+                    if (r.height() > 0) bas = minOf(bas, r.top)
+                }
+            }
+        }
         vue.clipBounds = Rect(0, (hauteur * 0.14).toInt() - origine[1], vue.width.coerceAtLeast(1),
             bas - origine[1])
 

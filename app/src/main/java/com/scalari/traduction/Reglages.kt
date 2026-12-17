@@ -91,4 +91,8 @@ object Reglages {
         prefs(c).unregisterOnSharedPreferenceChangeListener(l)
 
     const val CLE_APPLIS_PUBLIQUE = CLE_APPLIS
+
+    /** Apparence de l'appli : 0 = comme le téléphone, 1 = clair, 2 = sombre. */
+    fun theme(c: Context) = prefs(c).getInt("theme", 0)
+    fun setTheme(c: Context, v: Int) = prefs(c).edit().putInt("theme", v).apply()
 }

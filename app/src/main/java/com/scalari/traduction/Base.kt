@@ -35,6 +35,13 @@ abstract class Base : Activity() {
     // ---------------------------------------------------------------- couleurs
 
     protected var nuit = false
+    private var themeApplique = 0
+
+    override fun onResume() {
+        super.onResume()
+        // Thème changé dans les Paramètres : on redessine l'écran.
+        if (Reglages.theme(this) != themeApplique) recreate()
+    }
     protected val fond get() = if (nuit) 0xFF000000.toInt() else 0xFFF2F2F7.toInt()
     protected val carte get() = if (nuit) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
     protected val encre get() = if (nuit) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
@@ -56,8 +63,10 @@ abstract class Base : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        nuit = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        val systemeSombre = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+        themeApplique = Reglages.theme(this)
+        nuit = when (themeApplique) { 1 -> false; 2 -> true; else -> systemeSombre }
         window.statusBarColor = fond
         window.navigationBarColor = fond
         if (!nuit) {
@@ -272,6 +281,71 @@ abstract class Base : Activity() {
         setTextColor(gris)
         setLineSpacing(0f, 1.2f)
         setPadding(dp(58), dp(12), dp(16), dp(12))
+    }
+
+    /** Gros bouton bleu arrondi, pour l'action principale d'un écran. */
+    protected fun boutonPrincipal(icone: Int, texte: String, action: () -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply {
+                cornerRadius = dpf(14); setColor(bleu)
+            }, null)
+            elevation = dpf(2)
+            addView(ImageView(this@Base).apply {
+                setImageResource(icone)
+                imageTintList = ColorStateList.valueOf(Color.WHITE)
+            }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
+            addView(TextView(this@Base).apply {
+                text = texte
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            setOnClickListener { action() }
+            effetAppui(this, 0.96f)
+        }
+
+    /** Sélecteur à plusieurs choix, façon Mac (Automatique | Clair | Sombre). */
+    protected fun selecteur(choix: List<String>, actuel: Int, change: (Int) -> Unit): LinearLayout {
+        val barre = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dpf(10)
+                setColor(if (nuit) 0xFF2C2C2E.toInt() else 0xFFE8E8ED.toInt())
+            }
+        }
+        val cases = ArrayList<TextView>()
+        fun peindre(sel: Int) = cases.forEachIndexed { i, t ->
+            t.background = if (i == sel) GradientDrawable().apply {
+                cornerRadius = dpf(8); setColor(if (nuit) 0xFF636366.toInt() else Color.WHITE)
+            } else null
+            t.elevation = if (i == sel) dpf(1) else 0f
+        }
+        choix.forEachIndexed { i, nom ->
+            val t = TextView(this).apply {
+                text = nom
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(encre)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(0, dp(7), 0, dp(7))
+                setOnClickListener {
+                    peindre(i)
+                    animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).withEndAction {
+                        animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(3f))
+                            .setDuration(200).start()
+                    }.start()
+                    change(i)
+                }
+            }
+            cases += t
+            barre.addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        peindre(actuel)
+        return barre
     }
 
     protected fun interrupteur(valeur: Boolean, change: (Boolean) -> Unit) = Switch(this).apply {
