@@ -252,9 +252,11 @@ class TraductionService : AccessibilityService() {
         noms.forEach { aIgnorer.add(it.lowercase()) }
         nomDetecte?.let { aIgnorer.add(it.lowercase()) }
         conversationCourante?.let { aIgnorer.add(it.lowercase()) }
-        enTete.forEach { aIgnorer.add(it.texte.lowercase()) }
+        // Seuls les textes entièrement dans l'en-tête sont des noms / titres.
+        enTete.filter { it.zone.bottom < hauteur * 0.16 }.forEach { aIgnorer.add(it.texte.lowercase()) }
+        // Un message coupé en haut de l'écran compte aussi : il suffit qu'on en voie un bout.
         val messages = textes.filter {
-            it.zone.top > hauteur * 0.15 &&
+            it.zone.bottom > hauteur * 0.16 &&
                 it.texte.count { c -> c.isLetter() } >= 2 &&
                 it.texte.lowercase() !in aIgnorer &&
                 !estEtiquette(it.texte)
@@ -595,7 +597,8 @@ class TraductionService : AccessibilityService() {
             bas - origine[1])
 
         val fond = if (sombre()) Color.BLACK else Color.WHITE
-        val encre = if (sombre()) Color.WHITE else Color.BLACK
+        // Même teinte que le texte de Snapchat : un gris très foncé, pas du noir pur.
+        val encre = if (sombre()) Color.parseColor("#FFE8E8E8") else Color.parseColor("#FF3A3A3C")
 
         // On garde les mêmes étiquettes d'une fois sur l'autre et on les déplace :
         // pas d'effacement, donc pas de clignotement.
@@ -604,7 +607,9 @@ class TraductionService : AccessibilityService() {
             zone.addView(TextView(this).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 includeFontPadding = false
-                setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                letterSpacing = 0.01f
+                setAutoSizeTextTypeUniformWithConfiguration(7, 15, 1, TypedValue.COMPLEX_UNIT_SP)
             }, FrameLayout.LayoutParams(0, 0))
         }
 
