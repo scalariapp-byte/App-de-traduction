@@ -86,6 +86,19 @@ class ParametresActivity : Base() {
         })
         page.addView(apparence)
 
+        // ---- Mode
+        page.addView(titreSection("Comment traduire"))
+        val mode = carteVide()
+        mode.addView(selecteur(listOf("Appui long", "Par-dessus"), if (Reglages.mode(this) == 1) 0 else 1) { i ->
+            Reglages.setMode(this, if (i == 0) 1 else 0)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(12), dp(12), dp(12), dp(4))
+        })
+        mode.addView(texteAide("Appui long : restez appuyé sur un message, puis touchez « Traduire » en bas. Par-dessus : tout est traduit automatiquement.").apply {
+            setPadding(dp(16), dp(4), dp(16), dp(12))
+        })
+        page.addView(mode)
+
         // ---- Traduction
         page.addView(titreSection("Traduction"))
         page.addView(carte(

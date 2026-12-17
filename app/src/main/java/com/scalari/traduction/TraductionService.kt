@@ -102,7 +102,8 @@ class TraductionService : AccessibilityService() {
     }
 
     private fun quelqueChoseAffiche() =
-        calque?.visibility == View.VISIBLE || pastille != null || boutonEcrire != null
+        calque?.visibility == View.VISIBLE || pastille != null || boutonEcrire != null ||
+            boutonTraduire != null || carteTraduction != null
 
     private fun lancerSurveillance() {
         handler.removeCallbacks(surveillance)
@@ -178,6 +179,10 @@ class TraductionService : AccessibilityService() {
                 toutCacher()
             }
             return
+        }
+        // Appui long sur un message : on retient son texte et on propose « Traduire ».
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED && Reglages.actif(this)) {
+            texteDuNoeud(event.source)?.let { proposerTraduction(it) }
         }
         // Défilement : à chaque image de l'écran, chaque traduction relit la position
         // exacte de SON message et s'y recolle. Elle suit le doigt avec Snapchat.
@@ -266,6 +271,8 @@ class TraductionService : AccessibilityService() {
 
     private fun toutCacher() {
         viderCalque()
+        retirerBoutonTraduire()
+        retirerCarte()
         retirerPastille()
         retirerBoutonEcrire()
     }
@@ -299,6 +306,14 @@ class TraductionService : AccessibilityService() {
 
         if (!Reglages.actif(this)) {
             viderCalque(); retirerBoutonEcrire(); return
+        }
+
+        // Menu d'appui long de l'appli ouvert (Copier / Répondre...) : on propose « Traduire ».
+        detecterMenu(textes)
+
+        if (Reglages.mode(this) == 1) {
+            // Mode « appui long » : rien par-dessus les messages.
+            viderCalque(); majBoutonEcrire(); return
         }
 
         // Est-on dans une conversation choisie ?
@@ -462,6 +477,129 @@ class TraductionService : AccessibilityService() {
     }
 
     /** Une pastille arrondie, style bulle système, avec une icône et un texte. */
+    // ------------------------------------------- « Traduire » après un appui long
+
+    private val libellesMenu = setOf("copier", "copy", "répondre", "reply", "enregistrer dans le chat",
+        "save in chat", "transférer", "forward", "supprimer", "delete", "réagir", "react",
+        "plus", "more", "épingler", "pin", "modifier", "edit", "annuler", "cancel")
+
+    private var boutonTraduire: LinearLayout? = null
+    private var carteTraduction: LinearLayout? = null
+    private var texteChoisi: String? = null
+    private var dernierAppuiLong = 0L
+
+    /** Le texte le plus long d'un élément et de ce qu'il contient (le message touché). */
+    private fun texteDuNoeud(n: AccessibilityNodeInfo?): String? {
+        if (n == null) return null
+        var meilleur: String? = null
+        fun parcourir(x: AccessibilityNodeInfo?, profondeur: Int) {
+            if (x == null || profondeur > 6) return
+            val t = x.text?.toString()?.trim()
+            if (!t.isNullOrEmpty() && t.count { it.isLetter() } >= 2 && !estEtiquette(t) &&
+                t.lowercase() !in libellesMenu && t.length > (meilleur?.length ?: 0)) meilleur = t
+            for (i in 0 until x.childCount) parcourir(x.getChild(i), profondeur + 1)
+        }
+        parcourir(n, 0)
+        return meilleur
+    }
+
+    /** Si le menu d'appui long est ouvert, on prend le message qu'il montre. */
+    private fun detecterMenu(textes: List<Bloc>) {
+        val menuOuvert = textes.count { it.texte.lowercase() in libellesMenu } >= 2
+        if (!menuOuvert) {
+            if (android.os.SystemClock.uptimeMillis() - dernierAppuiLong > 1500) retirerBoutonTraduire()
+            return
+        }
+        if (boutonTraduire != null) return
+        val haut = textes.filter { it.texte.lowercase() in libellesMenu }.minOf { it.zone.top }
+        val message = textes.filter {
+            it.zone.bottom <= haut && it.texte.count { c -> c.isLetter() } >= 2 &&
+                !estEtiquette(it.texte) && it.texte.lowercase() !in libellesMenu
+        }.maxByOrNull { it.zone.bottom }?.texte ?: return
+        proposerTraduction(message)
+    }
+
+    /** Petit bouton discret « Traduire », en bas de l'écran, sous le menu. */
+    private fun proposerTraduction(texte: String) {
+        dernierAppuiLong = android.os.SystemClock.uptimeMillis()
+        texteChoisi = texte
+        retirerCarte()
+        if (boutonTraduire == null) {
+            val (vue, _) = creerPilule(R.drawable.ic_translate, "Traduire",
+                if (sombre()) Color.parseColor("#FF2C2C2E") else Color.parseColor("#FF1C1C1E"))
+            vue.setOnClickListener { traduireChoisi() }
+            val p = parametres(touchable = true, plein = false)
+            p.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            p.y = dp(28)
+            windowManager.addView(vue, p)
+            apparition(vue)
+            boutonTraduire = vue
+        }
+        lancerSurveillance()
+    }
+
+    private fun traduireChoisi() {
+        val texte = texteChoisi ?: return
+        retirerBoutonTraduire()
+        afficherCarte("…")
+        identifieur.identifyLanguage(texte)
+            .addOnSuccessListener { code ->
+                val source = if (code == "und") TranslateLanguage.ENGLISH
+                    else TranslateLanguage.fromLanguageTag(code) ?: TranslateLanguage.ENGLISH
+                if (source == CIBLE) { afficherCarte(texte); return@addOnSuccessListener }
+                traduireTexte(texte, source, CIBLE,
+                    ok = { afficherCarte(Tutoiement.appliquer(it)) },
+                    echec = { afficherCarte("Traduction impossible pour l'instant") })
+            }
+            .addOnFailureListener { afficherCarte("Traduction impossible pour l'instant") }
+    }
+
+    /** Carte arrondie avec la traduction ; un appui la ferme. */
+    private fun afficherCarte(traduction: String) {
+        val carte = carteTraduction ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (sombre()) Color.parseColor("#F22C2C2E") else Color.parseColor("#F2FFFFFF"))
+            }
+            elevation = dp(10).toFloat()
+            addView(TextView(this@TraductionService).apply {
+                text = "TRADUCTION"
+                textSize = 11f
+                letterSpacing = 0.06f
+                setTextColor(Color.parseColor("#FF8E8E93"))
+            })
+            addView(TextView(this@TraductionService).apply {
+                textSize = 16f
+                setTextColor(if (sombre()) Color.WHITE else Color.parseColor("#FF1C1C1E"))
+                setPadding(0, dp(6), 0, 0)
+                tag = "texte"
+            })
+            setOnClickListener { retirerCarte() }
+        }.also { v ->
+            val p = parametres(touchable = true, plein = false)
+            p.width = resources.displayMetrics.widthPixels - dp(32)
+            p.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            p.y = dp(28)
+            windowManager.addView(v, p)
+            apparition(v)
+            carteTraduction = v
+        }
+        carte.findViewWithTag<TextView>("texte").text = traduction
+        lancerSurveillance()
+    }
+
+    private fun retirerBoutonTraduire() {
+        boutonTraduire?.let { runCatching { windowManager.removeView(it) } }
+        boutonTraduire = null
+    }
+
+    private fun retirerCarte() {
+        carteTraduction?.let { runCatching { windowManager.removeView(it) } }
+        carteTraduction = null
+    }
+
     private fun creerPilule(icone: Int, texte: String, fond: Int): Pair<LinearLayout, TextView> {
         val pilule = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

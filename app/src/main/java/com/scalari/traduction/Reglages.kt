@@ -95,4 +95,8 @@ object Reglages {
     /** Apparence de l'appli : 0 = comme le téléphone, 1 = clair, 2 = sombre. */
     fun theme(c: Context) = prefs(c).getInt("theme", 0)
     fun setTheme(c: Context, v: Int) = prefs(c).edit().putInt("theme", v).apply()
+
+    /** 0 = traduction par-dessus les messages, 1 = seulement sur appui long. */
+    fun mode(c: Context) = prefs(c).getInt("mode", 1)
+    fun setMode(c: Context, v: Int) = prefs(c).edit().putInt("mode", v).apply()
 }
