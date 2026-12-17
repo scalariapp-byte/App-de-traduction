@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Traduction Snap</string>
+    <string name="service_description">Lit les messages des conversations Snapchat que vous avez choisies et affiche leur traduction en français par-dessus. Tout se fait sur le téléphone : rien n\'est envoyé ailleurs.</string>
+</resources>
