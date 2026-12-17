@@ -30,11 +30,24 @@ jobs:
         run: cp app/build/outputs/apk/release/app-release.apk Traduction-Snap.apk
 
       - name: Publier le téléchargement
-        uses: softprops/action-gh-release@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          for essai in 1 2 3 4 5; do
+            gh release create "$TAG" Traduction-Snap.apk \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "Traduction Snap 1.0.${{ github.run_number }}" \
+              --notes "Sur le téléphone, touchez Traduction-Snap.apk ci-dessous pour le télécharger, puis ouvrez-le pour l'installer." \
+              --latest && exit 0
+            sleep 10
+          done
+          exit 1
+
+      - name: Garder aussi l'APK dans Actions
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Traduction Snap 1.0.${{ github.run_number }}
-          make_latest: true
-          files: Traduction-Snap.apk
-          body: |
-            Sur le téléphone, touchez **Traduction-Snap.apk** ci-dessous pour le télécharger, puis ouvrez-le pour l'installer.
+          name: Traduction-Snap
+          path: Traduction-Snap.apk
