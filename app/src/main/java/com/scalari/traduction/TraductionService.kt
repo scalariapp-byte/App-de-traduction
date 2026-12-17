@@ -72,7 +72,11 @@ class TraductionService : AccessibilityService() {
     private var champ: AccessibilityNodeInfo? = null
     private var traductionEcritureEnCours = false
 
-    private val analyse = Runnable { analyserEcran() }
+    private val analyse = Runnable {
+        analysePrevue = false
+        derniereAnalyse = android.os.SystemClock.uptimeMillis()
+        analyserEcran()
+    }
 
     /**
      * Android n'envoie au service QUE les évènements de Snapchat (voir accessibility_config.xml) :
@@ -114,16 +118,24 @@ class TraductionService : AccessibilityService() {
         if (paquet != SNAPCHAT) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 handler.removeCallbacks(analyse)
+                analysePrevue = false
                 toutCacher()
             }
             return
         }
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            // Pendant un défilement, les positions changent : on cache, puis on recalcule.
-            calque?.visibility = View.INVISIBLE
-        }
-        handler.removeCallbacks(analyse)
-        handler.postDelayed(analyse, 250)
+        // On recalcule régulièrement PENDANT le défilement (et pas seulement à la fin),
+        // pour que les traductions suivent les messages.
+        planifierAnalyse()
+    }
+
+    private var analysePrevue = false
+    private var derniereAnalyse = 0L
+
+    private fun planifierAnalyse() {
+        if (analysePrevue) return
+        analysePrevue = true
+        val attente = (70L - (android.os.SystemClock.uptimeMillis() - derniereAnalyse)).coerceAtLeast(16L)
+        handler.postDelayed(analyse, attente)
     }
 
     override fun onInterrupt() {
@@ -185,9 +197,17 @@ class TraductionService : AccessibilityService() {
             viderCalque(); retirerBoutonEcrire(); return
         }
 
-        // Messages : sous l'en-tête, et assez longs pour qu'on reconnaisse la langue.
+        // Messages : sous l'en-tête, assez longs, et jamais un nom.
+        val aIgnorer = HashSet<String>()
+        noms.forEach { aIgnorer.add(it.lowercase()) }
+        nomDetecte?.let { aIgnorer.add(it.lowercase()) }
+        conversationCourante?.let { aIgnorer.add(it.lowercase()) }
+        enTete.forEach { aIgnorer.add(it.texte.lowercase()) }
         val messages = textes.filter {
-            it.zone.top > hauteur * 0.10 && it.texte.count { c -> c.isLetter() } >= 2
+            it.zone.top > hauteur * 0.15 &&
+                it.texte.count { c -> c.isLetter() } >= 2 &&
+                it.texte.lowercase() !in aIgnorer &&
+                !estEtiquette(it.texte)
         }
 
         val aAfficher = ArrayList<Bloc>()
@@ -202,6 +222,18 @@ class TraductionService : AccessibilityService() {
         dessiner(aAfficher)
 
         majBoutonEcrire()
+    }
+
+    /**
+     * Snapchat écrit le nom de l'expéditeur au-dessus des messages, en MAJUSCULES
+     * (« MOI », « ALEX »...). Ce sont des noms, pas des messages : on ne les traduit pas.
+     */
+    private fun estEtiquette(t: String): Boolean {
+        val lettres = t.filter { it.isLetter() }
+        if (lettres.isEmpty()) return true
+        val majuscules = lettres.all { it.isUpperCase() }
+        val mots = t.trim().split(Regex("\\s+")).size
+        return majuscules && mots <= 3 && t.length <= 30
     }
 
     private fun collecter(n: AccessibilityNodeInfo?, sortie: MutableList<Bloc>) {
@@ -264,8 +296,7 @@ class TraductionService : AccessibilityService() {
                         ok = { resultat ->
                             cache.put(texte, resultat)
                             enCours.remove(texte)
-                            handler.removeCallbacks(analyse)
-                            handler.postDelayed(analyse, 50)
+                            planifierAnalyse()
                         },
                         echec = { enCours.remove(texte) })
                 }
@@ -474,7 +505,6 @@ class TraductionService : AccessibilityService() {
     private fun dessiner(blocs: List<Bloc>) {
         if (blocs.isEmpty()) { viderCalque(); return }
         val vue = assurerCalque()
-        vue.removeAllViews()
 
         val origine = IntArray(2)
         vue.getLocationOnScreen(origine)
@@ -482,20 +512,33 @@ class TraductionService : AccessibilityService() {
         val fond = if (sombre()) Color.BLACK else Color.WHITE
         val encre = if (sombre()) Color.WHITE else Color.BLACK
 
-        for (b in blocs) {
-            val tv = TextView(this)
-            tv.text = b.texte
+        // On garde les mêmes étiquettes d'une fois sur l'autre et on les déplace :
+        // pas d'effacement, donc pas de clignotement.
+        while (vue.childCount > blocs.size) vue.removeViewAt(vue.childCount - 1)
+        while (vue.childCount < blocs.size) {
+            vue.addView(TextView(this).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                includeFontPadding = false
+                setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+            }, FrameLayout.LayoutParams(0, 0))
+        }
+
+        blocs.forEachIndexed { i, b ->
+            val tv = vue.getChildAt(i) as TextView
+            if (tv.text.toString() != b.texte) tv.text = b.texte
             tv.setTextColor(encre)
             tv.setBackgroundColor(fond)
-            tv.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            tv.includeFontPadding = false
-            tv.setAutoSizeTextTypeUniformWithConfiguration(
-                7, 16, 1, TypedValue.COMPLEX_UNIT_SP
-            )
-            val lp = FrameLayout.LayoutParams(b.zone.width(), b.zone.height())
-            lp.leftMargin = b.zone.left - origine[0]
-            lp.topMargin = b.zone.top - origine[1]
-            vue.addView(tv, lp)
+            val lp = tv.layoutParams as FrameLayout.LayoutParams
+            val g = b.zone.left - origine[0]
+            val h = b.zone.top - origine[1]
+            if (lp.width != b.zone.width() || lp.height != b.zone.height() ||
+                lp.leftMargin != g || lp.topMargin != h) {
+                lp.width = b.zone.width()
+                lp.height = b.zone.height()
+                lp.leftMargin = g
+                lp.topMargin = h
+                tv.layoutParams = lp
+            }
         }
         vue.visibility = View.VISIBLE
         lancerSurveillance()
