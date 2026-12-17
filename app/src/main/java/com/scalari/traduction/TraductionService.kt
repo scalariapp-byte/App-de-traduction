@@ -265,6 +265,7 @@ class TraductionService : AccessibilityService() {
         val hauteur = resources.displayMetrics.heightPixels
         val textes = ArrayList<Bloc>()
         champ = null
+        enAvance.clear()
         collecter(racine, textes)
 
         // Le nom de la conversation : le premier texte tout en haut de l'écran.
@@ -315,6 +316,11 @@ class TraductionService : AccessibilityService() {
                 trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(trad, m.zone, m.noeud, m.texte))
             }
         }
+        // Traduction à l'avance : prête avant même que le message n'apparaisse.
+        for (t in enAvance) {
+            if (t.count { it.isLetter() } >= 2 && !estEtiquette(t) && cache.get(t) == null)
+                demanderTraduction(t, conversationCourante)
+        }
         derniersBlocs = aAfficher
         dessiner(aAfficher)
 
@@ -333,9 +339,17 @@ class TraductionService : AccessibilityService() {
         return majuscules && mots <= 3 && t.length <= 30
     }
 
+    /** Textes présents dans Snapchat mais pas encore visibles (juste au bord de l'écran). */
+    private val enAvance = ArrayList<String>()
+
     private fun collecter(n: AccessibilityNodeInfo?, sortie: MutableList<Bloc>) {
         if (n == null) return
-        if (!n.isVisibleToUser) return
+        if (!n.isVisibleToUser) {
+            // Message juste hors de l'écran : on le traduira à l'avance.
+            n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() && !n.isEditable }?.let { enAvance += it }
+            for (i in 0 until n.childCount) collecter(n.getChild(i), sortie)
+            return
+        }
         if (n.isEditable) {
             if (champ == null) champ = n
         } else {
