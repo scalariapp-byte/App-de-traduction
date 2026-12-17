@@ -81,7 +81,7 @@ class TraductionService : AccessibilityService() {
     private val analyse = Runnable {
         analysePrevue = false
         derniereAnalyse = android.os.SystemClock.uptimeMillis()
-        analyserEcran()
+        try { analyserEcran() } catch (e: Exception) { toutCacher() }
     }
 
     /**
@@ -136,6 +136,11 @@ class TraductionService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        registerReceiver(reveil, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        })
         appliquerApplis()
         Reglages.ecouter(this, ecouteReglages)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -145,12 +150,25 @@ class TraductionService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        try { traiterEvenement(event) } catch (_: Exception) { }
+    }
+
+    /** Écran rallumé / téléphone déverrouillé : on relit l'écran plusieurs fois, le temps qu'il revienne. */
+    private val reveil = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context?, i: Intent?) {
+            if (i?.action == Intent.ACTION_SCREEN_OFF) { toutCacher(); return }
+            for (delai in longArrayOf(300, 900, 2000)) handler.postDelayed({ planifierAnalyse() }, delai)
+        }
+    }
+
+    private fun traiterEvenement(event: AccessibilityEvent?) {
         if (event == null) return
         val paquet = event.packageName?.toString()
         if (paquet == packageName) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             // Changement de fenêtre (accueil, applis récentes...) : on vérifie tout de suite.
             if (!autorisee(rootInActiveWindow?.packageName?.toString())) toutCacher()
+            else planifierAnalyse()
             return
         }
         if (!autorisee(paquet)) {
@@ -235,6 +253,7 @@ class TraductionService : AccessibilityService() {
 
     override fun onDestroy() {
         Reglages.arreterEcoute(this, ecouteReglages)
+        runCatching { unregisterReceiver(reveil) }
         handler.removeCallbacksAndMessages(null)
         retirerCalque()
         retirerPastille()
