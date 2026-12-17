@@ -56,6 +56,13 @@ object Tutoiement {
         return if (maj) mot.replaceFirstChar { it.uppercase() } else mot
     }
 
+    /** La personne vouvoie-t-elle dans sa langue (Sie, usted, Lei, você…) ? */
+    fun formelDansOriginal(original: String): Boolean {
+        val o = " $original "
+        return Regex("\\s(usted|ustedes|vous|vossa|o senhor|a senhora)\\b", RegexOption.IGNORE_CASE).containsMatchIn(o) ||
+            Regex("[a-zäöüß,]\\s(Sie|Ihnen|Ihr|Ihre|Lei|Vi)\\b").containsMatchIn(o)
+    }
+
     fun appliquer(texte: String): String {
         if (!texte.contains("vous", true) && !texte.contains("votre", true) &&
             !texte.contains("vos", true)) return texte

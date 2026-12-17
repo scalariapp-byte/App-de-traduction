@@ -103,8 +103,11 @@ class ParametresActivity : Base() {
         page.addView(titreSection("Traduction"))
         page.addView(carte(
             ligne(R.drawable.ic_keyboard, indigo, "Traduire ce que j'écris",
-                sousTitre = "Dans la langue de la personne",
+                sousTitre = "Bouton au-dessus du clavier",
                 droite = interrupteur(Reglages.ecrire(this)) { Reglages.setEcrire(this, it) }),
+            ligne(R.drawable.ic_translate, turquoise, "Langue de mes messages",
+                sousTitre = nomLangueReponse(), chevron = true) { choisirLangueReponse() }
+                .also { ligneLangueReponse = it },
             ligne(R.drawable.ic_public, violet, "Toutes les conversations",
                 sousTitre = "Sans avoir à les choisir",
                 droite = interrupteur(Reglages.toutes(this)) { Reglages.setToutes(this, it) })
@@ -180,6 +183,30 @@ class ParametresActivity : Base() {
         })
 
         afficherPage(page)
+    }
+
+    private var ligneLangueReponse: LinearLayout? = null
+
+    private fun nomLangueReponse(): String {
+        val code = Reglages.langueReponse(this)
+        return langues.firstOrNull { it.first == code }?.second ?: "Celle de la personne"
+    }
+
+    private fun choisirLangueReponse() {
+        val noms = arrayOf("Celle de la personne") + langues.map { it.second }
+        val codes = arrayOf("") + langues.map { it.first }
+        val actuel = codes.indexOf(Reglages.langueReponse(this)).coerceAtLeast(0)
+        val boite = AlertDialog.Builder(this)
+            .setTitle("Langue de mes messages")
+            .setSingleChoiceItems(noms, actuel) { d, i ->
+                Reglages.setLangueReponse(this, codes[i])
+                ligneLangueReponse?.findViewWithTag<TextView>("sous")?.text = nomLangueReponse()
+                d.dismiss()
+            }
+            .setNegativeButton("Annuler", null)
+            .create()
+        boite.setCanceledOnTouchOutside(true)
+        boite.show()
     }
 
     private fun espace() = View(this).apply {

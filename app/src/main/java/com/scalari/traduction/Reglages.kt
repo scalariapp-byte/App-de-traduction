@@ -99,4 +99,14 @@ object Reglages {
     /** 0 = traduction par-dessus les messages, 1 = seulement sur appui long. */
     fun mode(c: Context) = prefs(c).getInt("mode", 1)
     fun setMode(c: Context, v: Int) = prefs(c).edit().putInt("mode", v).apply()
+
+    /** Vouvoiement pour une conversation (sinon on tutoie). */
+    fun vouvoie(c: Context, conversation: String) =
+        prefs(c).getBoolean("vous_" + conversation.lowercase(), false)
+    fun setVouvoie(c: Context, conversation: String, v: Boolean) =
+        prefs(c).edit().putBoolean("vous_" + conversation.lowercase(), v).apply()
+
+    /** Langue dans laquelle traduire mes messages : "" = celle de la personne. */
+    fun langueReponse(c: Context) = prefs(c).getString("langue_reponse", "")!!
+    fun setLangueReponse(c: Context, code: String) = prefs(c).edit().putString("langue_reponse", code).apply()
 }

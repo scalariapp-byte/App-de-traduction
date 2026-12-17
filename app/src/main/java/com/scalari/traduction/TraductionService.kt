@@ -347,7 +347,7 @@ class TraductionService : AccessibilityService() {
             val trad = cache.get(m.texte)
             when {
                 trad == null -> demanderTraduction(m.texte, conversationCourante)
-                trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(trad, m.zone, m.noeud, m.texte))
+                trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(adapter(trad, m.texte), m.zone, m.noeud, m.texte))
             }
         }
         // Traduction à l'avance : prête avant même que le message n'apparaisse.
@@ -440,7 +440,7 @@ class TraductionService : AccessibilityService() {
                     traduireTexte(texte, source, CIBLE,
                         ok = { resultat ->
                             // Entre amis on se tutoie : « vous » → « tu ».
-                            cache.put(texte, Tutoiement.appliquer(resultat))
+                            cache.put(texte, resultat)
                             enCours.remove(texte)
                             planifierAnalyse()
                         },
@@ -548,7 +548,7 @@ class TraductionService : AccessibilityService() {
                     else TranslateLanguage.fromLanguageTag(code) ?: TranslateLanguage.ENGLISH
                 if (source == CIBLE) { afficherCarte(texte); return@addOnSuccessListener }
                 traduireTexte(texte, source, CIBLE,
-                    ok = { afficherCarte(Tutoiement.appliquer(it)) },
+                    ok = { afficherCarte(adapter(it, texte)) },
                     echec = { afficherCarte("Traduction impossible pour l'instant") })
             }
             .addOnFailureListener { afficherCarte("Traduction impossible pour l'instant") }
@@ -698,8 +698,17 @@ class TraductionService : AccessibilityService() {
 
     private var texteEcrire: TextView? = null
 
+    /** Langue choisie dans les Paramètres, sinon celle de la personne (anglais par défaut). */
     private fun langueDeReponse(): String =
-        conversationCourante?.let { Reglages.langue(this, it) } ?: TranslateLanguage.ENGLISH
+        Reglages.langueReponse(this).takeIf { it.isNotEmpty() }
+            ?: conversationCourante?.let { Reglages.langue(this, it) } ?: TranslateLanguage.ENGLISH
+
+    /** Tu ou vous : réglage de la conversation, ou vouvoiement repéré dans le message d'origine. */
+    private fun adapter(traduction: String, original: String): String {
+        val vous = conversationCourante?.let { Reglages.vouvoie(this, it) } == true ||
+            Tutoiement.formelDansOriginal(original)
+        return if (vous) traduction else Tutoiement.appliquer(traduction)
+    }
 
     private fun majBoutonEcrire() {
         val c = champ

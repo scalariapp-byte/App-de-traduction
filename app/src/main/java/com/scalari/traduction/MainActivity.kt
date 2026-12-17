@@ -395,11 +395,31 @@ class MainActivity : Base() {
 
     // ================================================================ conversations
 
+    private fun choisirTuVous(nom: String) {
+        val boite = AlertDialog.Builder(this)
+            .setTitle(nom)
+            .setSingleChoiceItems(arrayOf("Elle me tutoie (tu)", "Elle me vouvoie (vous)"),
+                if (Reglages.vouvoie(this, nom)) 1 else 0) { d, i ->
+                Reglages.setVouvoie(this, nom, i == 1)
+                d.dismiss()
+                dessinerConversations()
+            }
+            .setNegativeButton("Annuler", null)
+            .create()
+        boite.setCanceledOnTouchOutside(true)
+        boite.window?.setBackgroundDrawable(GradientDrawable().apply { cornerRadius = dpf(18); setColor(carte) })
+        boite.show()
+    }
+
     private fun dessinerConversations() {
         val lignes = ArrayList<View>()
         val noms = Reglages.conversations(this).sortedBy { it.lowercase() }
         for (nom in noms) {
-            val rangee = ligne(R.drawable.ic_person, grisTuile, nom, sousTitre = "Appui long pour retirer")
+            val vous = Reglages.vouvoie(this, nom)
+            val rangee = ligne(R.drawable.ic_person, grisTuile, nom,
+                sousTitre = if (vous) "Vouvoiement · appui long pour retirer" else "Tutoiement · appui long pour retirer") {
+                choisirTuVous(nom)
+            }
             // Remplace la tuile par l'avatar de la personne.
             val tuile = rangee.getChildAt(0) as FrameLayout
             tuile.background = null
