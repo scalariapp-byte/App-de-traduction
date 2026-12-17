@@ -1,6 +1,7 @@
 package com.scalari.traduction
 
 import android.accessibilityservice.AccessibilityService
+import android.content.SharedPreferences
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -87,7 +88,7 @@ class TraductionService : AccessibilityService() {
     private val surveillance = object : Runnable {
         override fun run() {
             if (!quelqueChoseAffiche()) return
-            if (rootInActiveWindow?.packageName?.toString() != SNAPCHAT) {
+            if (!autorisee(rootInActiveWindow?.packageName?.toString())) {
                 toutCacher()
                 return
             }
@@ -103,8 +104,34 @@ class TraductionService : AccessibilityService() {
         handler.postDelayed(surveillance, 500)
     }
 
+    /** Applis choisies (jamais une appli sensible : double vérification ici). */
+    private var applis: Set<String> = emptySet()
+
+    private fun autorisee(paquet: String?): Boolean =
+        paquet != null && paquet in applis && !Sensibles.estSensible(paquet)
+
+    private val ecouteReglages = SharedPreferences.OnSharedPreferenceChangeListener { _, cle ->
+        if (cle == Reglages.CLE_APPLIS_PUBLIQUE) appliquerApplis()
+    }
+
+    /**
+     * On dit à Android de n'envoyer au service QUE les évènements des applis choisies.
+     * Les autres (banque, santé...) ne lui parviennent jamais.
+     */
+    private fun appliquerApplis() {
+        applis = Reglages.applis(this)
+        val info = serviceInfo ?: return
+        // Une liste vide voudrait dire « toutes les applis » : on l'évite absolument.
+        info.packageNames = if (applis.isEmpty()) arrayOf("$packageName.aucune")
+            else applis.toTypedArray()
+        serviceInfo = info
+        if (applis.isEmpty()) handler.post { toutCacher() }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        appliquerApplis()
+        Reglages.ecouter(this, ecouteReglages)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         identifieur = LanguageIdentification.getClient(
             LanguageIdentificationOptions.Builder().setConfidenceThreshold(0.5f).build()
@@ -115,7 +142,7 @@ class TraductionService : AccessibilityService() {
         if (event == null) return
         val paquet = event.packageName?.toString()
         if (paquet == packageName) return
-        if (paquet != SNAPCHAT) {
+        if (!autorisee(paquet)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 handler.removeCallbacks(analyse)
                 analysePrevue = false
@@ -143,6 +170,7 @@ class TraductionService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        Reglages.arreterEcoute(this, ecouteReglages)
         handler.removeCallbacksAndMessages(null)
         retirerCalque()
         retirerPastille()
@@ -163,9 +191,12 @@ class TraductionService : AccessibilityService() {
 
     private fun analyserEcran() {
         val racine = rootInActiveWindow
-        if (racine == null || racine.packageName?.toString() != SNAPCHAT) {
+        if (racine == null || !autorisee(racine.packageName?.toString())) {
             toutCacher(); return
         }
+
+        // Lancement au démarrage désactivé : on attend que l'appli soit ouverte une fois.
+        if (!Reglages.autorise(this)) { toutCacher(); return }
 
         val hauteur = resources.displayMetrics.heightPixels
         val textes = ArrayList<Bloc>()

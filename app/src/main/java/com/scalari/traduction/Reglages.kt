@@ -11,6 +11,9 @@ object Reglages {
     private const val CLE_SELECTION = "selection"
     private const val CLE_ECRIRE = "ecrire"
     private const val PREFIXE_LANGUE = "langue_"
+    private const val CLE_DEMARRAGE = "demarrage"
+    private const val CLE_APPLIS = "applis"
+    private const val CLE_BOOT_AUTORISE = "boot_autorise"
 
     private fun prefs(c: Context) = c.getSharedPreferences(FICHIER, Context.MODE_PRIVATE)
 
@@ -47,4 +50,45 @@ object Reglages {
 
     fun setLangue(c: Context, conversation: String, code: String) =
         prefs(c).edit().putString(PREFIXE_LANGUE + conversation.lowercase(), code).apply()
+
+    /** Se lancer tout seul quand le téléphone démarre. */
+    fun demarrage(c: Context) = prefs(c).getBoolean(CLE_DEMARRAGE, true)
+    fun setDemarrage(c: Context, v: Boolean) = prefs(c).edit().putBoolean(CLE_DEMARRAGE, v).apply()
+
+    private fun numeroDemarrage(c: Context): Int =
+        android.provider.Settings.Global.getInt(
+            c.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1
+        )
+
+    /** Appelé quand on ouvre l'appli : elle a le droit de fonctionner jusqu'au prochain redémarrage. */
+    fun marquerOuverture(c: Context) =
+        prefs(c).edit().putInt(CLE_BOOT_AUTORISE, numeroDemarrage(c)).apply()
+
+    /**
+     * Le service a-t-il le droit de travailler ? Oui si le lancement au démarrage est permis,
+     * ou si l'appli a été ouverte depuis le dernier redémarrage du téléphone.
+     */
+    fun autorise(c: Context): Boolean =
+        demarrage(c) || prefs(c).getInt(CLE_BOOT_AUTORISE, -2) == numeroDemarrage(c)
+
+    /** Applications où la traduction est permise (jamais une appli sensible). */
+    fun applis(c: Context): Set<String> =
+        prefs(c).getStringSet(CLE_APPLIS, setOf("com.snapchat.android"))!!
+            .filterNot { Sensibles.estSensible(it) }.toSet()
+
+    fun ajouterAppli(c: Context, paquet: String) {
+        if (Sensibles.estSensible(paquet)) return
+        prefs(c).edit().putStringSet(CLE_APPLIS, applis(c) + paquet).apply()
+    }
+
+    fun retirerAppli(c: Context, paquet: String) =
+        prefs(c).edit().putStringSet(CLE_APPLIS, applis(c) - paquet).apply()
+
+    fun ecouter(c: Context, l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs(c).registerOnSharedPreferenceChangeListener(l)
+
+    fun arreterEcoute(c: Context, l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs(c).unregisterOnSharedPreferenceChangeListener(l)
+
+    const val CLE_APPLIS_PUBLIQUE = CLE_APPLIS
 }

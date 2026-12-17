@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Traduction Snap</string>
-    <string name="service_description">Lit les messages des conversations Snapchat que vous avez choisies et affiche leur traduction en français par-dessus. Le service ne reçoit que l\'écran de Snapchat, jamais celui des autres applis. La traduction se fait sur le téléphone : aucun message n\'est envoyé sur Internet.</string>
+    <string name="app_name">Traduction</string>
+    <string name="service_description">Lit les messages des conversations que vous avez choisies et affiche leur traduction en français par-dessus. Le service ne reçoit que l\'écran des applis que vous avez choisies, et jamais celui des applis sensibles (banque, santé, paiement, mots de passe). La traduction se fait sur le téléphone : aucun message n\'est envoyé sur Internet.</string>
 </resources>
