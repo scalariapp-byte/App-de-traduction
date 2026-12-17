@@ -16,11 +16,38 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 
 class MainActivity : Activity() {
 
     private lateinit var etat: TextView
     private lateinit var liste: LinearLayout
+    private lateinit var listeLangues: LinearLayout
+    private val gestionnaire by lazy { RemoteModelManager.getInstance() }
+    private val enTelechargement = HashSet<String>()
+
+    private val langues = listOf(
+        TranslateLanguage.ENGLISH to "Anglais",
+        TranslateLanguage.SPANISH to "Espagnol",
+        TranslateLanguage.PORTUGUESE to "Portugais",
+        TranslateLanguage.ITALIAN to "Italien",
+        TranslateLanguage.GERMAN to "Allemand",
+        TranslateLanguage.DUTCH to "Néerlandais",
+        TranslateLanguage.ARABIC to "Arabe",
+        TranslateLanguage.TURKISH to "Turc",
+        TranslateLanguage.RUSSIAN to "Russe",
+        TranslateLanguage.UKRAINIAN to "Ukrainien",
+        TranslateLanguage.POLISH to "Polonais",
+        TranslateLanguage.ROMANIAN to "Roumain",
+        TranslateLanguage.CHINESE to "Chinois",
+        TranslateLanguage.JAPANESE to "Japonais",
+        TranslateLanguage.KOREAN to "Coréen",
+        TranslateLanguage.HINDI to "Hindi",
+    )
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -86,6 +113,12 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, v -> Reglages.setActif(this@MainActivity, v) }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
+        // --- 3. Langues
+        page.addView(titre("3. Langues"))
+        page.addView(texte("Téléchargez ici les langues de vos conversations, une fois pour toutes (environ 30 Mo chacune, de préférence en Wi-Fi). Le français est inclus d'office. Une langue non téléchargée se télécharge aussi toute seule dans Snapchat, mais ça prend quelques secondes."))
+        listeLangues = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(listeLangues)
+
         page.addView(titre("Bon à savoir"))
         page.addView(texte("• La première fois qu'une langue apparaît, le téléphone télécharge son dictionnaire (environ 30 Mo). Restez connecté à Internet quelques secondes.\n• Les messages déjà en français ne sont pas touchés.\n• Pendant que vous faites défiler, la traduction disparaît un instant puis revient.\n• Sur Xiaomi/Poco, si ça s'arrête tout seul : Infos de l'application → Économie de batterie → « Pas de restrictions »."))
 
@@ -97,6 +130,66 @@ class MainActivity : Activity() {
         val actif = serviceActive()
         etat.text = if (actif) "✅ Service activé" else "❌ Service désactivé"
         afficherListe()
+        afficherLangues()
+    }
+
+    private fun modele(code: String) = TranslateRemoteModel.Builder(code).build()
+
+    private fun afficherLangues() {
+        gestionnaire.getDownloadedModels(TranslateRemoteModel::class.java)
+            .addOnSuccessListener { modeles ->
+                val presentes = modeles.map { it.language }.toSet()
+                dessinerLangues(presentes)
+            }
+            .addOnFailureListener { dessinerLangues(emptySet()) }
+    }
+
+    private fun dessinerLangues(presentes: Set<String>) {
+        listeLangues.removeAllViews()
+        for ((code, nom) in langues) {
+            val ligne = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(2), 0, dp(2))
+            }
+            val etatLangue = when {
+                code in enTelechargement -> "⏳ Téléchargement…"
+                code in presentes -> "✅ Prête"
+                else -> "Pas téléchargée"
+            }
+            ligne.addView(TextView(this).apply {
+                text = "$nom\n$etatLangue"
+                textSize = 16f
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+            if (code !in enTelechargement) {
+                if (code in presentes) {
+                    ligne.addView(bouton("Supprimer") {
+                        gestionnaire.deleteDownloadedModel(modele(code))
+                            .addOnCompleteListener { afficherLangues() }
+                    })
+                } else {
+                    ligne.addView(bouton("Télécharger") { telecharger(code, nom) })
+                }
+            }
+            listeLangues.addView(ligne)
+        }
+    }
+
+    private fun telecharger(code: String, nom: String) {
+        enTelechargement.add(code)
+        afficherLangues()
+        gestionnaire.download(modele(code), DownloadConditions.Builder().build())
+            .addOnSuccessListener {
+                enTelechargement.remove(code)
+                Toast.makeText(this, "$nom : prête !", Toast.LENGTH_SHORT).show()
+                afficherLangues()
+            }
+            .addOnFailureListener {
+                enTelechargement.remove(code)
+                Toast.makeText(this, "$nom : échec du téléchargement. Vérifiez Internet.", Toast.LENGTH_LONG).show()
+                afficherLangues()
+            }
     }
 
     private fun afficherListe() {
