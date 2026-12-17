@@ -61,11 +61,7 @@ class MainActivity : Base() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         sousTitreAcces = ligneAcces.findViewWithTag("sous")
-        pageConversations.addView(carte(
-            ligne(R.drawable.ic_power, vert, "Traduction",
-                droite = interrupteur(Reglages.actif(this)) { Reglages.setActif(this, it); majBadge() }),
-            ligneAcces
-        ))
+        pageConversations.addView(carte(ligneAcces))
 
         // Le bouton principal, bien en vue.
         pageConversations.addView(boutonPrincipal(R.drawable.ic_add, "Choisir une conversation") {
@@ -194,7 +190,9 @@ class MainActivity : Base() {
                 textSize = 13f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setPadding(dp(12), dp(5), dp(12), dp(5))
+                setOnClickListener { toucherBadge() }
             }
+            effetAppui(badge, 0.92f)
             bloc.addView(badge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
                 topMargin = dp(6); marginStart = dp(4)
             })
@@ -202,13 +200,72 @@ class MainActivity : Base() {
         return bloc
     }
 
+    /** Toucher la pastille d'état : on PROPOSE (jamais d'action directe, pour éviter les erreurs). */
+    private fun toucherBadge() {
+        if (!serviceActive()) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return
+        }
+        val actif = Reglages.actif(this)
+        confirmer(
+            if (actif) "Mettre la traduction en pause ?" else "Réactiver la traduction ?",
+            if (actif) "Plus rien ne sera traduit tant que vous ne la réactivez pas."
+            else "Les conversations choisies seront de nouveau traduites.",
+            if (actif) "Mettre en pause" else "Réactiver",
+            destructif = actif
+        ) {
+            Reglages.setActif(this, !actif)
+            majBadge()
+            rebond(badge)
+        }
+    }
+
+    private fun confirmer(titre: String, message: String, action: String,
+                          destructif: Boolean, ok: () -> Unit) {
+        val boite = AlertDialog.Builder(this)
+            .setTitle(titre)
+            .setMessage(message)
+            .setNegativeButton("Annuler", null)
+            .setPositiveButton(action) { _, _ -> ok() }
+            .create()
+        // Toucher à côté annule.
+        boite.setCanceledOnTouchOutside(true)
+        boite.window?.setBackgroundDrawable(GradientDrawable().apply {
+            cornerRadius = dpf(18); setColor(carte)
+        })
+        boite.setOnShowListener {
+            boite.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(if (destructif) rouge else bleu)
+            boite.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(bleu)
+        }
+        boite.show()
+    }
+
+    /** Pastille ronde avec les initiales et une couleur propre à chaque personne. */
+    private fun avatar(nom: String): View {
+        val couleurs = intArrayOf(0xFFFF9500.toInt(), 0xFF34C759.toInt(), 0xFF007AFF.toInt(),
+            0xFFAF52DE.toInt(), 0xFFFF2D55.toInt(), 0xFF5856D6.toInt(), 0xFF30B0C7.toInt(),
+            0xFFFFCC00.toInt())
+        val initiales = nom.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
+            .joinToString("") { it.take(1).uppercase() }.ifEmpty { "?" }
+        return TextView(this).apply {
+            text = initiales
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(couleurs[Math.floorMod(nom.lowercase().hashCode(), couleurs.size)])
+            }
+        }
+    }
+
     private fun majBadge() {
         val acces = serviceActive()
         val enMarche = acces && Reglages.actif(this)
         val (texte, couleur) = when {
-            !acces -> "●  Autorisation à donner" to orange
-            !enMarche -> "●  En pause" to grisTuile
-            else -> "●  Active" to vert
+            !acces -> "●  Autorisation à donner  ›" to orange
+            !enMarche -> "●  En pause  ›" to grisTuile
+            else -> "●  Active  ›" to vert
         }
         badge.text = texte
         badge.setTextColor(couleur)
@@ -216,6 +273,7 @@ class MainActivity : Base() {
             cornerRadius = dpf(14)
             setColor(Color.argb(38, Color.red(couleur), Color.green(couleur), Color.blue(couleur)))
         }
+        if (!::sousTitreAcces.isInitialized) return
         sousTitreAcces.text = if (acces) "Accordée" else "À accorder"
         sousTitreAcces.setTextColor(if (acces) vert else orange)
     }
@@ -231,10 +289,17 @@ class MainActivity : Base() {
         val lignes = ArrayList<View>()
         for (p in Reglages.applis(this)) {
             val a = infosAppli(p) ?: continue
-            lignes += ligneAppli(a.icone, a.nom, droite = boutonRond(R.drawable.ic_remove, rouge) {
-                Reglages.retirerAppli(this, p)
-                dessinerApplis()
-            })
+            val rangee = ligneAppli(a.icone, a.nom, sousTitre = "Appui long pour retirer")
+            rangee.setOnLongClickListener {
+                confirmer("Retirer ${a.nom} ?", "Ses conversations ne seront plus traduites.",
+                    "Retirer", destructif = true) {
+                    Reglages.retirerAppli(this, p)
+                    dessinerApplis()
+                }
+                true
+            }
+            effetAppui(rangee, 0.98f)
+            lignes += rangee
         }
         lignes += ligne(R.drawable.ic_add, bleu, "Ajouter une application",
             couleurTitre = bleu) { choisirAppli() }
@@ -335,11 +400,22 @@ class MainActivity : Base() {
         val lignes = ArrayList<View>()
         val noms = Reglages.conversations(this).sortedBy { it.lowercase() }
         for (nom in noms) {
-            val moins = boutonRond(R.drawable.ic_remove, rouge) {
-                Reglages.retirerConversation(this, nom)
-                dessinerConversations()
+            val rangee = ligne(R.drawable.ic_person, grisTuile, nom, sousTitre = "Appui long pour retirer")
+            // Remplace la tuile par l'avatar de la personne.
+            val tuile = rangee.getChildAt(0) as FrameLayout
+            tuile.background = null
+            tuile.removeAllViews()
+            tuile.addView(avatar(nom), FrameLayout.LayoutParams(dp(30), dp(30)))
+            rangee.setOnLongClickListener {
+                confirmer("Retirer « $nom » ?", "Cette conversation ne sera plus traduite.",
+                    "Retirer", destructif = true) {
+                    Reglages.retirerConversation(this, nom)
+                    dessinerConversations()
+                }
+                true
             }
-            lignes += ligne(R.drawable.ic_person, grisTuile, nom, droite = moins)
+            effetAppui(rangee, 0.98f)
+            lignes += rangee
         }
         if (noms.isEmpty()) {
             lignes += ligne(R.drawable.ic_chat, grisTuile,
