@@ -29,21 +29,16 @@ jobs:
       - name: Renommer
         run: cp app/build/outputs/apk/release/app-release.apk Traduction-Snap.apk
 
-      - name: Publier le téléchargement
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publier l'APK sur la branche « apk »
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-          for essai in 1 2 3 4 5; do
-            gh release create "$TAG" Traduction-Snap.apk \
-              --repo "${{ github.repository }}" \
-              --target "${{ github.sha }}" \
-              --title "Traduction Snap 1.0.${{ github.run_number }}" \
-              --notes "Sur le téléphone, touchez Traduction-Snap.apk ci-dessous pour le télécharger, puis ouvrez-le pour l'installer." \
-              --latest && exit 0
-            sleep 10
-          done
-          exit 1
+          mkdir sortie && cp Traduction-Snap.apk sortie/
+          cd sortie
+          echo "Version 1.0.${{ github.run_number }}" > VERSION.txt
+          git init -q -b apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "APK 1.0.${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk
 
       - name: Garder aussi l'APK dans Actions
         if: always()

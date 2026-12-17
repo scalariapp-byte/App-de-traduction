@@ -4,8 +4,8 @@ Appli Android qui traduit en français, par-dessus Snapchat, les messages des co
 
 ## Installer
 
-1. Sur le téléphone, ouvrez https://github.com/scalariapp-byte/App-de-traduction/releases/latest
-2. Touchez **Traduction-Snap.apk**, puis ouvrez le fichier téléchargé et installez (autorisez « sources inconnues » si demandé).
+1. Sur le téléphone, ouvrez ce lien : https://github.com/scalariapp-byte/App-de-traduction/raw/apk/Traduction-Snap.apk
+2. Le fichier se télécharge. Ouvrez-le et installez (autorisez « sources inconnues » si demandé).
 3. Ouvrez l'appli et suivez les étapes à l'écran : activer le service d'accessibilité, puis ajouter le nom des conversations.
 
 ## Comment ça marche
