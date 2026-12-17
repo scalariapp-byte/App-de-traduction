@@ -66,7 +66,11 @@ class TraductionService : AccessibilityService() {
     private val cache = LruCache<String, String>(1000)
     private val enCours = HashSet<String>()
 
-    private data class Bloc(val texte: String, val zone: Rect)
+    /** Un texte à l'écran, sa position, et l'élément de Snapchat qu'il recouvre. */
+    private data class Bloc(
+        val texte: String, val zone: Rect,
+        val noeud: AccessibilityNodeInfo? = null, val original: String = texte
+    )
     private var derniersBlocs: List<Bloc> = emptyList()
 
     private var nomDetecte: String? = null
@@ -77,7 +81,6 @@ class TraductionService : AccessibilityService() {
     private val analyse = Runnable {
         analysePrevue = false
         derniereAnalyse = android.os.SystemClock.uptimeMillis()
-        instantReleve = derniereAnalyse
         analyserEcran()
     }
 
@@ -94,7 +97,7 @@ class TraductionService : AccessibilityService() {
                 toutCacher()
                 return
             }
-            handler.postDelayed(this, 500)
+            handler.postDelayed(this, 150)
         }
     }
 
@@ -103,7 +106,7 @@ class TraductionService : AccessibilityService() {
 
     private fun lancerSurveillance() {
         handler.removeCallbacks(surveillance)
-        handler.postDelayed(surveillance, 500)
+        handler.postDelayed(surveillance, 150)
     }
 
     /** Applis choisies (jamais une appli sensible : double vérification ici). */
@@ -114,6 +117,7 @@ class TraductionService : AccessibilityService() {
 
     private val ecouteReglages = SharedPreferences.OnSharedPreferenceChangeListener { _, cle ->
         if (cle == Reglages.CLE_APPLIS_PUBLIQUE) appliquerApplis()
+        else handler.post { planifierAnalyse() }
     }
 
     /**
@@ -144,6 +148,11 @@ class TraductionService : AccessibilityService() {
         if (event == null) return
         val paquet = event.packageName?.toString()
         if (paquet == packageName) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            // Changement de fenêtre (accueil, applis récentes...) : on vérifie tout de suite.
+            if (!autorisee(rootInActiveWindow?.packageName?.toString())) toutCacher()
+            return
+        }
         if (!autorisee(paquet)) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 handler.removeCallbacks(analyse)
@@ -152,27 +161,63 @@ class TraductionService : AccessibilityService() {
             }
             return
         }
-        // Défilement : Android nous dit de combien de pixels la liste a bougé.
-        // On décale aussitôt toutes les traductions d'autant, sans attendre :
-        // elles restent « collées » aux messages, même en défilant vite.
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            val dy = event.scrollDeltaY
-            if (dy != 0 && dy != -1 && event.eventTime > instantReleve) {
-                decalage += -signe * dy
-                contenu?.translationY = decalage.toFloat()
-            }
+        // Défilement : à chaque image de l'écran, chaque traduction relit la position
+        // exacte de SON message et s'y recolle. Elle suit le doigt avec Snapchat.
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            dernierMouvement = android.os.SystemClock.uptimeMillis()
+            lancerSuivi()
         }
-        // Et on recalcule les positions exactes très régulièrement, pour corriger.
+        // Et on refait une lecture complète régulièrement (nouveaux messages, etc.).
         planifierAnalyse()
     }
 
-    /** Décalage appliqué depuis le dernier relevé exact des positions. */
-    private var decalage = 0
-    /** Sens du défilement (+1 / -1), vérifié et corrigé tout seul si besoin. */
-    private var signe = 1
-    private var erreursDeSens = 0
-    private var instantReleve = 0L
-    private var anciennesPositions: Map<String, Int> = emptyMap()
+    // ----------------------------------------------------- suivi image par image
+
+    /** Chaque traduction affichée, avec le message qu'elle recouvre. */
+    private var suivis: List<Pair<Bloc, TextView>> = emptyList()
+    private var dernierMouvement = 0L
+    private var suiviEnCours = false
+    private val choregraphe by lazy { android.view.Choreographer.getInstance() }
+    private val rectSuivi = Rect()
+
+    private val imageSuivante = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(t: Long) {
+            recoller()
+            // On continue tant que ça bouge (et un petit peu après, pour l'élan du doigt).
+            if (android.os.SystemClock.uptimeMillis() - dernierMouvement < 250 && suivis.isNotEmpty()) {
+                choregraphe.postFrameCallback(this)
+            } else suiviEnCours = false
+        }
+    }
+
+    private fun lancerSuivi() {
+        if (suiviEnCours || suivis.isEmpty()) return
+        suiviEnCours = true
+        choregraphe.postFrameCallback(imageSuivante)
+    }
+
+    /** Recolle chaque traduction sur la position actuelle de son message. */
+    private fun recoller() {
+        val vue = calque ?: return
+        val origine = IntArray(2)
+        vue.getLocationOnScreen(origine)
+        for ((bloc, tv) in suivis) {
+            val n = bloc.noeud
+            if (n == null || !n.refresh() || !n.isVisibleToUser ||
+                n.text?.toString()?.trim() != bloc.original) {
+                // Le message a disparu ou Snapchat a réutilisé la case pour un autre : on cache.
+                tv.visibility = View.INVISIBLE
+                continue
+            }
+            n.getBoundsInScreen(rectSuivi)
+            if (rectSuivi.height() <= 0) { tv.visibility = View.INVISIBLE; continue }
+            val lp = tv.layoutParams as FrameLayout.LayoutParams
+            tv.translationX = (rectSuivi.left - origine[0] - lp.leftMargin).toFloat()
+            tv.translationY = (rectSuivi.top - origine[1] - lp.topMargin).toFloat()
+            tv.visibility = View.VISIBLE
+        }
+    }
 
     private var analysePrevue = false
     private var derniereAnalyse = 0L
@@ -267,7 +312,7 @@ class TraductionService : AccessibilityService() {
             val trad = cache.get(m.texte)
             when {
                 trad == null -> demanderTraduction(m.texte, conversationCourante)
-                trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(trad, m.zone))
+                trad != PAS_A_TRADUIRE -> aAfficher.add(Bloc(trad, m.zone, m.noeud, m.texte))
             }
         }
         derniersBlocs = aAfficher
@@ -299,7 +344,7 @@ class TraductionService : AccessibilityService() {
                 val r = Rect()
                 n.getBoundsInScreen(r)
                 if (r.width() > 0 && r.height() > 0 && sortie.none { it.zone == r }) {
-                    sortie.add(Bloc(texte, r))
+                    sortie.add(Bloc(texte, r, n))
                 }
             }
         }
@@ -569,31 +614,11 @@ class TraductionService : AccessibilityService() {
         return vue
     }
 
-    /** Vérifie que les traductions ont bougé dans le bon sens ; sinon, on inverse. */
-    private fun verifierSens(blocs: List<Bloc>, applique: Int) {
-        if (kotlin.math.abs(applique) < 40) return
-        var bon = 0; var faux = 0
-        for (b in blocs) {
-            val avant = anciennesPositions[b.texte] ?: continue
-            val reel = b.zone.top - avant
-            if (kotlin.math.abs(reel) < 20) continue
-            if ((reel > 0) == (applique > 0)) bon++ else faux++
-        }
-        if (faux > bon) {
-            if (++erreursDeSens >= 2) { signe = -signe; erreursDeSens = 0 }
-        } else if (bon > 0) erreursDeSens = 0
-    }
-
     private fun dessiner(blocs: List<Bloc>) {
         if (blocs.isEmpty()) { viderCalque(); return }
         val vue = assurerCalque()
         val zone = contenu ?: return
 
-        verifierSens(blocs, decalage)
-        anciennesPositions = blocs.associate { it.texte to it.zone.top }
-
-        // Positions exactes relevées : on repart de zéro.
-        decalage = 0
         zone.translationY = 0f
 
         val origine = IntArray(2)
@@ -633,8 +658,13 @@ class TraductionService : AccessibilityService() {
             }, FrameLayout.LayoutParams(0, 0))
         }
 
+        val couples = ArrayList<Pair<Bloc, TextView>>()
         blocs.forEachIndexed { i, b ->
             val tv = zone.getChildAt(i) as TextView
+            couples += b to tv
+            tv.translationX = 0f
+            tv.translationY = 0f
+            tv.visibility = View.VISIBLE
             if (tv.text.toString() != b.texte) tv.text = b.texte
             tv.setTextColor(encre)
             tv.setBackgroundColor(fond)
@@ -650,13 +680,16 @@ class TraductionService : AccessibilityService() {
                 tv.layoutParams = lp
             }
         }
+        suivis = couples
         vue.visibility = View.VISIBLE
         lancerSurveillance()
+        // Si ça bouge encore, le suivi image par image reprend aussitôt.
+        if (android.os.SystemClock.uptimeMillis() - dernierMouvement < 250) lancerSuivi()
     }
 
     private fun viderCalque() {
+        suivis = emptyList()
         derniersBlocs = emptyList()
-        decalage = 0
         contenu?.translationY = 0f
         contenu?.removeAllViews()
         calque?.visibility = View.INVISIBLE
