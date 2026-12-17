@@ -391,7 +391,8 @@ class TraductionService : AccessibilityService() {
                     if (conversation != null) Reglages.setLangue(this, conversation, source)
                     traduireTexte(texte, source, CIBLE,
                         ok = { resultat ->
-                            cache.put(texte, resultat)
+                            // Entre amis on se tutoie : « vous » → « tu ».
+                            cache.put(texte, Tutoiement.appliquer(resultat))
                             enCours.remove(texte)
                             planifierAnalyse()
                         },

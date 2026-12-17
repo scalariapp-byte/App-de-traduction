@@ -39,6 +39,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests.all { t ->
+            t.testLogging { showStandardStreams = true; events("passed", "failed") }
+        }
+    }
     kotlinOptions {
         jvmTarget = "17"
     }
@@ -47,4 +52,5 @@ android {
 dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
+    testImplementation("junit:junit:4.13.2")
 }

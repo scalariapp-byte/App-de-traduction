@@ -24,7 +24,7 @@ jobs:
           gradle-version: "8.7"
 
       - name: Construire
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
 
       - name: Renommer
         run: cp app/build/outputs/apk/release/app-release.apk Traduction-Snap.apk
